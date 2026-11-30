@@ -4,7 +4,12 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Top-left soft coral-pink arm of the Dr. AI rounded medical cross -->
     <path
-        android:fillColor="#A3E635"
-        android:pathData="M46,28h16v18h18v16h-18v18h-16v-18h-18v-16h18z" />
+        android:fillColor="#FF7B80"
+        android:pathData="M54,28 C58.97,28 63,32.03 63,37 L63,54 C63,58.97 58.97,63 54,63 L37,63 C32.03,63 28,58.97 28,54 C28,49.03 32.03,45 37,45 L45,45 L45,37 C45,32.03 49.03,28 54,28 Z" />
+    <!-- Bottom-right overlapping vivid crimson arm of the Dr. AI rounded medical cross -->
+    <path
+        android:fillColor="#EE0D0D"
+        android:pathData="M54,45 L71,45 C75.97,45 80,49.03 80,54 C80,58.97 75.97,63 71,63 L63,63 L63,71 C63,75.97 58.97,80 54,80 C49.03,80 45,75.97 45,71 L45,54 C45,49.03 49.03,45 54,45 Z" />
 </vector>

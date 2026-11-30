@@ -2,7 +2,9 @@ package com.tacmed.ai.ui.screens.profile
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,14 +14,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Alarm
-import androidx.compose.material.icons.rounded.Badge
-import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material3.AlertDialog
@@ -52,6 +54,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tacmed.ai.R
 import com.tacmed.ai.data.local.entity.MedicalProfileEntity
 import com.tacmed.ai.data.local.entity.ReminderCommandEntity
+import com.tacmed.ai.ui.components.DrAiScreenHeader
 import com.tacmed.ai.ui.components.TacticalGlassCard
 import com.tacmed.ai.ui.components.TacticalStatusPill
 import com.tacmed.ai.ui.theme.LocalTacticalColors
@@ -73,54 +76,39 @@ fun ProfileScreen(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Header
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Rounded.Badge,
-                    contentDescription = null,
-                    tint = tactical.criticalAccent
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = stringResource(id = R.string.profile_title),
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
+        DrAiScreenHeader(
+            title = stringResource(id = R.string.profile_title),
+            trailingAction = {
+                Surface(
+                    onClick = { showEditProfileDialog = true },
+                    shape = CircleShape,
+                    color = tactical.navGlassSurface,
+                    border = BorderStroke(1.dp, tactical.navGlassRim),
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = stringResource(id = R.string.profile_edit),
+                            tint = tactical.onCanvasPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
             }
-            OutlinedButton(
-                onClick = { showEditProfileDialog = true },
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Edit,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(text = stringResource(id = R.string.profile_edit))
-            }
-        }
+        )
 
-        // Transient status feedback banner
         uiState.statusMessageUk?.let { statusUk ->
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = tactical.safeGreenContainer,
-                border = BorderStroke(1.dp, tactical.safeGreen.copy(alpha = 0.5f)),
-                modifier = Modifier.fillMaxWidth()
+            TacticalGlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                accentBorderColor = tactical.safeGreen.copy(alpha = 0.65f),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -140,9 +128,11 @@ fun ProfileScreen(
         // Personal Medical Passport Card
         MedicalPassportCard(profile = uiState.profile)
 
-        // Routine Push Notifications Section
+        // Routine Push Notifications Header
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -150,18 +140,22 @@ fun ProfileScreen(
                 Icon(
                     imageVector = Icons.Rounded.Alarm,
                     contentDescription = null,
-                    tint = tactical.khakiAccent
+                    tint = tactical.onCanvasPrimary,
+                    modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = stringResource(id = R.string.profile_reminders_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = tactical.onCanvasPrimary
                 )
             }
+
             Button(
                 onClick = { showAddReminderDialog = true },
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = tactical.criticalAccent,
                     contentColor = tactical.onCriticalAccent
@@ -173,7 +167,11 @@ fun ProfileScreen(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(4.dp))
-                Text(text = stringResource(id = R.string.profile_add_reminder))
+                Text(
+                    text = stringResource(id = R.string.profile_add_reminder),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
 
@@ -197,7 +195,7 @@ fun ProfileScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(16.dp))
     }
 
     if (showEditProfileDialog) {
@@ -238,10 +236,7 @@ fun ProfileScreen(
 private fun MedicalPassportCard(profile: MedicalProfileEntity) {
     val tactical = LocalTacticalColors.current
 
-    TacticalGlassCard(
-        modifier = Modifier.fillMaxWidth(),
-        accentBorderColor = tactical.criticalAccent.copy(alpha = 0.55f)
-    ) {
+    TacticalGlassCard(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -255,7 +250,7 @@ private fun MedicalPassportCard(profile: MedicalProfileEntity) {
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "Збережено локально у Room",
+                    text = "Медичний паспорт",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -267,7 +262,7 @@ private fun MedicalPassportCard(profile: MedicalProfileEntity) {
             )
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -278,13 +273,14 @@ private fun MedicalPassportCard(profile: MedicalProfileEntity) {
             BiometricChip(label = "Вага", value = "${profile.weightKg} кг", modifier = Modifier.weight(1f))
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         Text(
-            text = "Алергії (синхронізовано з Gatekeeper):",
+            text = "Алергії",
             style = MaterialTheme.typography.labelMedium,
             color = tactical.dangerCrimson
         )
+        Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = profile.allergies.ifBlank { "Алергій не зафіксовано" },
             style = MaterialTheme.typography.bodyMedium,
@@ -292,13 +288,14 @@ private fun MedicalPassportCard(profile: MedicalProfileEntity) {
             color = MaterialTheme.colorScheme.onSurface
         )
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
         Text(
-            text = "Особливі діагнози:",
+            text = "Особливі діагнози",
             style = MaterialTheme.typography.labelMedium,
             color = tactical.warningAmber
         )
+        Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = profile.specialDiagnoses.ifBlank { "Особливих діагнозів не вказано" },
             style = MaterialTheme.typography.bodyMedium,
@@ -307,12 +304,13 @@ private fun MedicalPassportCard(profile: MedicalProfileEntity) {
         )
 
         if (profile.emergencyNotes.isNotBlank()) {
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             Text(
-                text = "Примітки для медика:",
+                text = "Примітки для медика",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = profile.emergencyNotes,
                 style = MaterialTheme.typography.bodySmall,
@@ -332,11 +330,11 @@ private fun BiometricChip(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-        border = BorderStroke(1.dp, tactical.glassBorder)
+        color = tactical.nestedCardSurface,
+        border = BorderStroke(1.dp, tactical.cardBorder)
     ) {
         Column(
-            modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp),
+            modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
@@ -344,6 +342,7 @@ private fun BiometricChip(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = value,
                 style = MaterialTheme.typography.titleMedium,
@@ -366,7 +365,7 @@ private fun ReminderCommandCard(
 
     TacticalGlassCard(
         modifier = Modifier.fillMaxWidth(),
-        accentBorderColor = if (reminder.isEnabled) tactical.criticalAccent.copy(alpha = 0.45f) else tactical.glassBorder
+        accentBorderColor = if (reminder.isEnabled) tactical.criticalAccent.copy(alpha = 0.45f) else null
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -386,11 +385,11 @@ private fun ReminderCommandCard(
                     Spacer(modifier = Modifier.width(8.dp))
                     TacticalStatusPill(
                         text = if (reminder.repeatDaily) "ЩОДНЯ" else "РАЗОВО",
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        containerColor = tactical.nestedCardSurface,
+                        contentColor = tactical.khakiAccent
                     )
                 }
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = reminder.title,
                     style = MaterialTheme.typography.titleMedium,
@@ -398,6 +397,7 @@ private fun ReminderCommandCard(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 if (reminder.dosageNote.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = reminder.dosageNote,
                         style = MaterialTheme.typography.bodySmall,
@@ -429,13 +429,18 @@ private fun ReminderCommandCard(
                 Text(text = "Тест", style = MaterialTheme.typography.labelMedium)
             }
             IconButton(onClick = onEdit) {
-                Icon(imageVector = Icons.Rounded.Edit, contentDescription = "Редагувати")
+                Icon(
+                    imageVector = Icons.Rounded.Edit,
+                    contentDescription = "Редагувати",
+                    modifier = Modifier.size(20.dp)
+                )
             }
             IconButton(onClick = onDelete) {
                 Icon(
-                    imageVector = Icons.Rounded.Delete,
+                    imageVector = Icons.Rounded.DeleteOutline,
                     contentDescription = "Видалити",
-                    tint = tactical.dangerCrimson
+                    tint = tactical.dangerCrimson,
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
@@ -459,7 +464,7 @@ private fun EditMedicalProfileDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(text = "Редагування медичного профілю") },
+        title = { Text(text = "Редагування профілю") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),

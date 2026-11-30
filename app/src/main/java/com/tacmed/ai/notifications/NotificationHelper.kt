@@ -84,7 +84,7 @@ object NotificationHelper {
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID_REMINDERS)
             .setSmallIcon(R.drawable.ic_notification_med)
-            .setContentTitle("ТакМед ШІ • $titleUk")
+            .setContentTitle("Dr. AI • $titleUk")
             .setContentText(bodyUk)
             .setStyle(NotificationCompat.BigTextStyle().bigText(bodyUk))
             .setPriority(NotificationCompat.PRIORITY_HIGH)

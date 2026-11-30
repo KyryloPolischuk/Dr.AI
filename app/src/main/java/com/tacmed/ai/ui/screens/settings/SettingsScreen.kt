@@ -4,32 +4,24 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -37,7 +29,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -59,12 +51,18 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tacmed.ai.R
 import com.tacmed.ai.data.preferences.AppThemeMode
-import com.tacmed.ai.domain.ai.InferenceBackendMode
 import com.tacmed.ai.notifications.NotificationHelper
+import com.tacmed.ai.ui.components.DrAiScreenHeader
 import com.tacmed.ai.ui.components.TacticalGlassCard
 import com.tacmed.ai.ui.components.TacticalStatusPill
 import com.tacmed.ai.ui.theme.LocalTacticalColors
 
+/**
+ * Clean Figma-aligned "Налаштування" screen keeping ONLY:
+ * 1) Theme Switcher (Light / Dark / System)
+ * 2) Notifications & Permissions card
+ * 3) Subtle centered footer: "Dr. AI • v 1.0.0"
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
@@ -80,7 +78,6 @@ fun SettingsScreen(
         mutableStateOf(NotificationHelper.hasNotificationPermission(context))
     }
 
-    // Re-check system notification permission whenever returning from Android OS settings
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -97,53 +94,30 @@ fun SettingsScreen(
         systemNotificationGranted = granted && NotificationHelper.hasNotificationPermission(context)
     }
 
-    val modelPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            viewModel.importModelFromUri(context, uri)
-        }
-    }
-
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Header
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = Icons.Rounded.Settings,
-                contentDescription = null,
-                tint = tactical.criticalAccent
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = stringResource(id = R.string.settings_title),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
-            )
-        }
+        DrAiScreenHeader(title = stringResource(id = R.string.settings_title))
 
         uiState.statusBannerUk?.let { message ->
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = tactical.safeGreenContainer,
-                border = BorderStroke(1.dp, tactical.safeGreen.copy(alpha = 0.5f)),
-                modifier = Modifier.fillMaxWidth()
+            TacticalGlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                accentBorderColor = tactical.safeGreen.copy(alpha = 0.65f),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = message,
                         style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(onClick = viewModel::clearStatusBanner) {
@@ -161,20 +135,21 @@ fun SettingsScreen(
                     contentDescription = null,
                     tint = tactical.criticalAccent
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(10.dp))
                 Text(
                     text = stringResource(id = R.string.settings_theme_title),
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             }
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Тактична палітра адаптована для нічного (темного) та денного (світлого) режимів.",
+                text = "Оберіть світлу, темну або системну тему інтерфейсу.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             val themeOptions = listOf(
                 AppThemeMode.LIGHT to stringResource(id = R.string.settings_theme_light),
@@ -212,11 +187,12 @@ fun SettingsScreen(
                         contentDescription = null,
                         tint = tactical.khakiAccent
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
                     Text(
                         text = stringResource(id = R.string.settings_notifications_title),
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
                 TacticalStatusPill(
@@ -226,7 +202,7 @@ fun SettingsScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -236,22 +212,23 @@ fun SettingsScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Локальні нагадування у додатку",
-                        style = MaterialTheme.typography.bodyLarge
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Увімкнути або призупинити доставку команд із профілю (інсулін, вітаміни).",
+                        text = "Доставка запланованих команд із профілю (інсулін, вітаміни).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(10.dp))
                 Switch(
                     checked = uiState.preferences.notificationsEnabled,
                     onCheckedChange = viewModel::setNotificationsEnabled
                 )
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -265,7 +242,9 @@ fun SettingsScreen(
                             NotificationHelper.openAppNotificationSettings(context)
                         }
                     },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(46.dp),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = tactical.criticalAccent,
@@ -274,13 +253,16 @@ fun SettingsScreen(
                 ) {
                     Text(
                         text = stringResource(id = R.string.settings_notifications_grant),
-                        style = MaterialTheme.typography.labelMedium
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
 
                 OutlinedButton(
                     onClick = { NotificationHelper.openAppNotificationSettings(context) },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(46.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
                     Text(
@@ -291,135 +273,17 @@ fun SettingsScreen(
             }
         }
 
-        // 3. Offline AI Diagnostics & SAF MediaPipe LLM Importer
-        TacticalGlassCard(
-            modifier = Modifier.fillMaxWidth(),
-            accentBorderColor = tactical.safeGreen.copy(alpha = 0.55f)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Rounded.Security,
-                    contentDescription = null,
-                    tint = tactical.safeGreen
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = stringResource(id = R.string.settings_ai_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
+        Spacer(modifier = Modifier.weight(1f))
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = tactical.safeGreenContainer,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.WifiOff,
-                        contentDescription = null,
-                        tint = tactical.safeGreen,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(id = R.string.status_network_blocked),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = tactical.safeGreen
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Rounded.Memory,
-                    contentDescription = null,
-                    tint = tactical.khakiAccent,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "База знань TCCC (Рівень 2): ${uiState.indexedProtocolCount} українських протоколів",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            TacticalStatusPill(
-                text = when (uiState.llmStatus.backendMode) {
-                    InferenceBackendMode.MEDIAPIPE_ON_DEVICE_LLM -> "РЕЖИМ: MEDIAPIPE ON-DEVICE LLM"
-                    InferenceBackendMode.GROUNDED_LOCAL_RAG_FALLBACK -> "РЕЖИМ: ЛОКАЛЬНИЙ RAG-СИНТЕЗ (ОФЛАЙН)"
-                },
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Text(
-                text = uiState.llmStatus.statusDescriptionUk,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            if (uiState.isImportingModel) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = "Імпорт локальної моделі у сховище…",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            } else {
-                Button(
-                    onClick = { modelPickerLauncher.launch(arrayOf("*/*")) },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.secondary,
-                        contentColor = MaterialTheme.colorScheme.onSecondary
-                    )
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.FolderOpen,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = stringResource(id = R.string.settings_import_model))
-                }
-
-                if (uiState.llmStatus.activeModelPath != null) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = { viewModel.clearImportedModel(context) },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(text = stringResource(id = R.string.settings_clear_model))
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
+        // Clean subtle centered version footer
+        Text(
+            text = stringResource(id = R.string.app_version_footer),
+            style = MaterialTheme.typography.labelMedium,
+            color = tactical.onCanvasSecondary.copy(alpha = 0.85f),
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 12.dp, bottom = 20.dp)
+        )
     }
 }

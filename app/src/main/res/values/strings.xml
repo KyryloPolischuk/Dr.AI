@@ -1,25 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">ТакМед ШІ</string>
-    <string name="app_subtitle">Офлайн-система тактичної медицини</string>
+    <string name="app_name">Dr. AI</string>
+    <string name="app_version_footer">Dr. AI • v 1.0.0</string>
 
-    <!-- Bottom Navigation Tabs -->
+    <!-- 4-Tab Bottom Navigation -->
     <string name="nav_assistant">Асистент</string>
+    <string name="nav_saved">Збережені</string>
     <string name="nav_profile">Профіль</string>
     <string name="nav_settings">Налаштування</string>
 
-    <!-- Global Status Badges -->
-    <string name="status_offline_badge">ОФЛАЙН • 0 МЕРЕЖІ</string>
-    <string name="status_network_blocked">Мережевий доступ: ЗАБЛОКОВАНО (0 дозволів INTERNET)</string>
-
     <!-- Assistant Screen -->
-    <string name="assistant_input_placeholder">Опишіть симптоми українською…</string>
+    <string name="assistant_input_placeholder">Що вас турбує?</string>
     <string name="assistant_send_cd">Надіслати запит</string>
-    <string name="assistant_dd1380_title">Картки пораненого (DD Form 1380)</string>
-    <string name="assistant_dd1380_empty">Збережених карток пораненого поки немає. Пройдіть протокол M.A.R.C.H. та натисніть «Зберегти картку DD Form 1380».</string>
+    <string name="assistant_new_chat_cd">Новий запит</string>
+
+    <!-- Saved Cards Screen (DD Form 1380) -->
+    <string name="saved_title">Збережені</string>
+    <string name="saved_empty_title">Збережених карток поки немає</string>
+    <string name="saved_empty_subtitle">Опишіть симптоми в Асистенті та натисніть «Зберегти картку пораненого (DD Form 1380)», щоб зберегти запис локально.</string>
+    <string name="saved_go_to_assistant">Перейти до Асистента</string>
 
     <!-- Profile Screen -->
-    <string name="profile_title">Медичний профіль</string>
+    <string name="profile_title">Профіль</string>
     <string name="profile_edit">Редагувати</string>
     <string name="profile_reminders_title">Розклад нагадувань</string>
     <string name="profile_add_reminder">Додати</string>
@@ -35,7 +37,4 @@
     <string name="settings_notifications_title">Сповіщення та дозволи</string>
     <string name="settings_notifications_grant">Надати дозвіл</string>
     <string name="settings_notifications_revoke">Відкликати / ОС</string>
-    <string name="settings_ai_title">Офлайн ШІ та безпека</string>
-    <string name="settings_import_model">Імпортувати модель (.task / .bin)</string>
-    <string name="settings_clear_model">Скинути модель</string>
 </resources>

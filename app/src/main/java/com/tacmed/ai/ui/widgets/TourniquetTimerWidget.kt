@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -43,7 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.tacmed.ai.ui.components.TacticalGlassCard
+import com.tacmed.ai.ui.components.InlineWidgetSurface
 import com.tacmed.ai.ui.components.TacticalStatusPill
 import com.tacmed.ai.ui.theme.LocalTacticalColors
 import kotlinx.coroutines.delay
@@ -56,8 +57,9 @@ private enum class TourniquetAlertTier {
 }
 
 /**
- * Interactive Tourniquet Elapsed Timer tracking application duration with visual warnings
- * at 60, 90, and 120 minutes per TCCC guidelines.
+ * Dynamic inline Tourniquet Elapsed Timer embedded inside Dr. AI response cards
+ * whenever massive bleeding / tourniquet symptoms are triggered.
+ * Displays visual threshold warnings at 60 / 90 / 120 minutes.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -113,15 +115,15 @@ fun TourniquetTimerWidget(
     )
 
     val statusTextUk = when (alertTier) {
-        TourniquetAlertTier.NORMAL -> "НОРМА (0–59 хв) • Запишіть точний час накладання (ЧЧ:ХХ)"
-        TourniquetAlertTier.WARNING_60 -> "⚠️ ПОПЕРЕДЖЕННЯ 60+ хв: оцініть можливість конверсії турнікета!"
-        TourniquetAlertTier.HIGH_ALERT_90 -> "⚠️ УВАГА 90+ хв: підвищений ризик ішемії тканин — прискорте евакуацію!"
-        TourniquetAlertTier.CRITICAL_120 -> "🚨 КРИТИЧНО 120+ хв: НЕ знімайте турнікет самостійно без лікаря!"
+        TourniquetAlertTier.NORMAL -> "Норма (0–59 хв) • Зафіксуйте час накладання (ЧЧ:ХХ)"
+        TourniquetAlertTier.WARNING_60 -> "⚠️ 60+ хв: оцініть можливість конверсії турнікета!"
+        TourniquetAlertTier.HIGH_ALERT_90 -> "⚠️ 90+ хв: підвищений ризик ішемії — прискорте евакуацію!"
+        TourniquetAlertTier.CRITICAL_120 -> "🚨 120+ хв: КРИТИЧНИЙ ЧАС — НЕ знімайте без лікаря!"
     }
 
-    TacticalGlassCard(
-        modifier = modifier.fillMaxWidth(),
-        accentBorderColor = if (isRunning || alertTier != TourniquetAlertTier.NORMAL) tierColor else tactical.glassBorder
+    InlineWidgetSurface(
+        modifier = modifier,
+        accentBorderColor = tierColor.copy(alpha = if (isRunning || alertTier != TourniquetAlertTier.NORMAL) 0.9f else 0.45f)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -132,17 +134,19 @@ fun TourniquetTimerWidget(
                 Icon(
                     imageVector = Icons.Rounded.Timer,
                     contentDescription = null,
-                    tint = tierColor
+                    tint = tierColor,
+                    modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Column {
                     Text(
                         text = "Таймер турнікета",
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Пороги тривоги: 60 / 90 / 120 хв",
+                        text = "Попередження: 60 / 90 / 120 хв",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -150,7 +154,7 @@ fun TourniquetTimerWidget(
             }
             TacticalStatusPill(
                 text = when (alertTier) {
-                    TourniquetAlertTier.NORMAL -> "${elapsedMinutes} хв"
+                    TourniquetAlertTier.NORMAL -> "$elapsedMinutes хв"
                     TourniquetAlertTier.WARNING_60 -> "60+ ХВ"
                     TourniquetAlertTier.HIGH_ALERT_90 -> "90+ ХВ"
                     TourniquetAlertTier.CRITICAL_120 -> "120+ ХВ"
@@ -160,33 +164,33 @@ fun TourniquetTimerWidget(
             )
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
-        // Digital Elapsed Clock Display
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(tierColor.copy(alpha = 0.12f))
-                .padding(vertical = 14.dp, horizontal = 12.dp),
+                .padding(vertical = 12.dp, horizontal = 12.dp),
             contentAlignment = Alignment.Center
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     text = formatElapsedHms(elapsedSeconds),
-                    style = MaterialTheme.typography.displaySmall.copy(
+                    style = MaterialTheme.typography.headlineMedium.copy(
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.ExtraBold
                     ),
                     color = tierColor
                 )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (alertTier != TourniquetAlertTier.NORMAL) {
                         Icon(
                             imageVector = Icons.Rounded.Warning,
                             contentDescription = null,
-                            tint = tierColor
+                            tint = tierColor,
+                            modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                     }
@@ -199,18 +203,11 @@ fun TourniquetTimerWidget(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Text(
-            text = "Локалізація накладання:",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             limbOptions.forEach { limb ->
                 FilterChip(
@@ -221,7 +218,7 @@ fun TourniquetTimerWidget(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -234,7 +231,9 @@ fun TourniquetTimerWidget(
                     }
                     isRunning = !isRunning
                 },
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (isRunning) tactical.warningAmber else tactical.criticalAccent,
@@ -246,7 +245,10 @@ fun TourniquetTimerWidget(
                     contentDescription = null
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(text = if (isRunning) "Пауза" else "Запустити")
+                Text(
+                    text = if (isRunning) "Пауза" else "Запустити",
+                    fontWeight = FontWeight.SemiBold
+                )
             }
 
             OutlinedButton(
@@ -255,13 +257,14 @@ fun TourniquetTimerWidget(
                     elapsedSeconds = 0L
                     appliedAtMs = 0L
                 },
+                modifier = Modifier.height(48.dp),
                 shape = RoundedCornerShape(14.dp)
             ) {
                 Icon(imageVector = Icons.Rounded.Refresh, contentDescription = "Скинути")
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -278,11 +281,13 @@ fun TourniquetTimerWidget(
                 Icon(
                     imageVector = Icons.Rounded.CheckCircle,
                     contentDescription = null,
-                    tint = tactical.safeGreen
+                    tint = tactical.safeGreen,
+                    modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Зафіксувати в M.A.R.C.H.",
+                    text = "Кровотечу зупинено",
+                    style = MaterialTheme.typography.labelMedium,
                     color = tactical.safeGreen
                 )
             }

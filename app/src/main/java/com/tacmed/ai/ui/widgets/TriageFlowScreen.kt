@@ -15,10 +15,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.HealthAndSafety
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
@@ -30,7 +28,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,50 +41,48 @@ import com.tacmed.ai.domain.safety.MarchStage
 import com.tacmed.ai.domain.safety.MarchStagePrompt
 import com.tacmed.ai.domain.safety.MedicationDecision
 import com.tacmed.ai.domain.safety.MedicationEvaluation
-import com.tacmed.ai.domain.safety.RecommendedWidget
-import com.tacmed.ai.ui.components.TacticalGlassCard
+import com.tacmed.ai.ui.components.InlineWidgetSurface
 import com.tacmed.ai.ui.components.TacticalStatusPill
 import com.tacmed.ai.ui.theme.LocalTacticalColors
 import kotlin.math.roundToInt
 
 /**
- * Interactive M.A.R.C.H. Finite State Machine triage flow with glove-friendly binary (Так/Ні)
- * decision buttons, 1–10 Pain Slider, live MedicationSafetyGatekeeper verdict card,
- * and one-tap DD Form 1380 Casualty Card persistence.
+ * Dynamic inline M.A.R.C.H. binary assessment block embedded inside Dr. AI response cards
+ * whenever triage evaluation is triggered. Feeds answers directly back into [MarchStateMachine].
  */
 @Composable
-fun TriageFlowScreen(
+fun InlineMarchTriageWidget(
     clinicalState: CasualtyClinicalState,
     stagePrompt: MarchStagePrompt,
-    gatekeeperVerdict: GatekeeperProtocolVerdict,
     onEvent: (MarchEvent) -> Unit,
-    onSaveCasualtyCard: () -> Unit,
-    onOpenWidgetTab: (RecommendedWidget) -> Unit,
-    lastSavedCardBannerUk: String? = null,
     modifier: Modifier = Modifier
 ) {
     val tactical = LocalTacticalColors.current
 
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+    InlineWidgetSurface(
+        modifier = modifier,
+        accentBorderColor = if (stagePrompt.isCriticalAlert) {
+            tactical.dangerCrimson.copy(alpha = 0.8f)
+        } else {
+            tactical.criticalAccent.copy(alpha = 0.65f)
+        }
     ) {
-        // 1. M.A.R.C.H. Stage Stepper Strip
+        // Compact M.A.R.C.H. stage pill row
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             MarchStage.entries.forEach { stage ->
                 val isCurrent = stage == clinicalState.currentStage
                 val isCompleted = stage in clinicalState.completedStages
-                val bgColor = when {
+                val bg = when {
                     isCurrent -> tactical.criticalAccent
                     isCompleted -> tactical.safeGreenContainer
-                    else -> tactical.glassSurface
+                    else -> tactical.cardSurface
                 }
-                val fgColor = when {
+                val fg = when {
                     isCurrent -> tactical.onCriticalAccent
                     isCompleted -> tactical.safeGreen
                     else -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -96,258 +91,145 @@ fun TriageFlowScreen(
                     onClick = {
                         onEvent(MarchEvent.NavigateToStage(stage, forceOverride = false))
                     },
-                    shape = RoundedCornerShape(14.dp),
-                    color = bgColor,
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (isCurrent) tactical.criticalAccent else tactical.glassBorder
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (isCompleted && !isCurrent) {
-                            Icon(
-                                imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = null,
-                                tint = fgColor,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                        }
-                        Text(
-                            text = "${stage.code} • ${stage.titleUk}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = fgColor
-                        )
-                    }
-                }
-            }
-        }
-
-        // 2. Active Deterministic M.A.R.C.H. Question & Binary Controls
-        TacticalGlassCard(
-            accentBorderColor = if (stagePrompt.isCriticalAlert) tactical.dangerCrimson else tactical.criticalAccent
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TacticalStatusPill(
-                    text = "ЕТАП ${stagePrompt.stage.code} • ${stagePrompt.stage.titleUk.uppercase()}",
-                    containerColor = if (stagePrompt.isCriticalAlert) {
-                        tactical.dangerCrimsonContainer
-                    } else {
-                        MaterialTheme.colorScheme.primaryContainer
-                    },
-                    contentColor = if (stagePrompt.isCriticalAlert) {
-                        tactical.dangerCrimson
-                    } else {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    }
-                )
-                TextButton(onClick = { onEvent(MarchEvent.Reset) }) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(text = "Скинути", style = MaterialTheme.typography.labelMedium)
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Text(
-                text = stagePrompt.questionUk,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = stagePrompt.directiveUk,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            if (stagePrompt.blockingReasonUk != null) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = tactical.dangerCrimsonContainer,
-                    border = BorderStroke(1.dp, tactical.dangerCrimson.copy(alpha = 0.5f))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Warning,
-                            contentDescription = null,
-                            tint = tactical.dangerCrimson,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stagePrompt.blockingReasonUk,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Binary (Так / Ні) Glove-Friendly Buttons
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Button(
-                    onClick = { onEvent(MarchEvent.AnswerBinary(answerYes = true)) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(52.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = tactical.criticalAccent,
-                        contentColor = tactical.onCriticalAccent
-                    )
+                    shape = RoundedCornerShape(10.dp),
+                    color = bg,
+                    border = BorderStroke(1.dp, if (isCurrent) tactical.criticalAccent else tactical.cardBorder)
                 ) {
                     Text(
-                        text = stagePrompt.yesLabelUk,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = { onEvent(MarchEvent.AnswerBinary(answerYes = false)) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(52.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.5.dp, tactical.khakiAccent)
-                ) {
-                    Text(
-                        text = stagePrompt.noLabelUk,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
-
-            // Quick launch shortcut for recommended interactive widget (Tourniquet or CPR)
-            if (stagePrompt.recommendedWidget == RecommendedWidget.TOURNIQUET_TIMER ||
-                stagePrompt.recommendedWidget == RecommendedWidget.CPR_METRONOME
-            ) {
-                Spacer(modifier = Modifier.height(10.dp))
-                OutlinedButton(
-                    onClick = { onOpenWidgetTab(stagePrompt.recommendedWidget) },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, tactical.dangerCrimson)
-                ) {
-                    Text(
-                        text = if (stagePrompt.recommendedWidget == RecommendedWidget.TOURNIQUET_TIMER) {
-                            "Відкрити таймер турнікета (60/90/120 хв)"
-                        } else {
-                            "Відкрити метроном СЛР (110 уд/хв • 30:2)"
-                        },
-                        color = tactical.dangerCrimson
+                        text = stage.code,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = fg,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
             }
         }
 
-        // 3. Interactive 1–10 Pain Slider Card
-        PainScaleSliderCard(
-            painScore = clinicalState.painScore.coerceIn(1, 10),
-            onPainChange = { score -> onEvent(MarchEvent.UpdatePainScore(score)) }
+        Spacer(modifier = Modifier.height(10.dp))
+
+        TacticalStatusPill(
+            text = "M.A.R.C.H. • ${stagePrompt.stage.code}: ${stagePrompt.stage.titleUk}",
+            containerColor = if (stagePrompt.isCriticalAlert) {
+                tactical.dangerCrimsonContainer
+            } else {
+                MaterialTheme.colorScheme.primaryContainer
+            },
+            contentColor = if (stagePrompt.isCriticalAlert) {
+                tactical.dangerCrimson
+            } else {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            }
         )
 
-        // 4. Deterministic MedicationSafetyGatekeeper Live Verdict Card
-        MedicationSafetyVerdictCard(verdict = gatekeeperVerdict)
+        Spacer(modifier = Modifier.height(8.dp))
 
-        // 5. Save DD Form 1380 Casualty Card Action
-        TacticalGlassCard(
-            accentBorderColor = tactical.khakiAccent.copy(alpha = 0.6f)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
+        Text(
+            text = stagePrompt.questionUk,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        Text(
+            text = stagePrompt.directiveUk,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        if (stagePrompt.blockingReasonUk != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    imageVector = Icons.Rounded.Description,
+                    imageVector = Icons.Rounded.Warning,
                     contentDescription = null,
-                    tint = tactical.khakiAccent
+                    tint = tactical.dangerCrimson,
+                    modifier = Modifier.size(16.dp)
                 )
-                Spacer(modifier = Modifier.width(8.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Картка пораненого (DD Form 1380)",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "AVPU: ${clinicalState.deriveAvpuLevel()} • Біль: ${clinicalState.painScore}/10 • Втручань: ${clinicalState.interventionsLog.size}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            if (lastSavedCardBannerUk != null) {
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = lastSavedCardBannerUk,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = tactical.safeGreen
+                    text = stagePrompt.blockingReasonUk,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = tactical.dangerCrimson
                 )
             }
+        }
 
-            Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
+        // Glove-friendly binary (Так / Ні) decision buttons
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             Button(
-                onClick = onSaveCasualtyCard,
-                modifier = Modifier.fillMaxWidth(),
+                onClick = { onEvent(MarchEvent.AnswerBinary(answerYes = true)) },
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.secondary,
-                    contentColor = MaterialTheme.colorScheme.onSecondary
+                    containerColor = tactical.criticalAccent,
+                    contentColor = tactical.onCriticalAccent
                 )
             ) {
-                Icon(imageVector = Icons.Rounded.HealthAndSafety, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(text = "Зберегти картку DD Form 1380 у Room")
+                Text(
+                    text = stagePrompt.yesLabelUk,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+
+            OutlinedButton(
+                onClick = { onEvent(MarchEvent.AnswerBinary(answerYes = false)) },
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.2.dp, tactical.khakiAccent)
+            ) {
+                Text(
+                    text = stagePrompt.noLabelUk,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1
+                )
             }
         }
     }
 }
 
+/**
+ * Dynamic inline 1–10 Pain Slider + live MedicationSafetyGatekeeper verdict card
+ * embedded inside Dr. AI response cards when pain or medication evaluation is active.
+ */
 @Composable
-private fun PainScaleSliderCard(
+fun InlinePainAndMedicationWidget(
     painScore: Int,
-    onPainChange: (Int) -> Unit
+    verdict: GatekeeperProtocolVerdict,
+    onPainScoreChanged: (Int) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val tactical = LocalTacticalColors.current
-    val (labelUk, badgeColor) = when (painScore) {
-        in 1..3 -> "Слабкий біль" to tactical.safeGreen
-        in 4..6 -> "Помірний біль" to tactical.warningAmber
-        in 7..8 -> "Сильний біль" to tactical.warningOrange
-        else -> "Нестерпний біль" to tactical.dangerCrimson
+    val clampedPain = painScore.coerceIn(1, 10)
+    val (painLabelUk, painColor) = when (clampedPain) {
+        in 1..3 -> "Слабкий" to tactical.safeGreen
+        in 4..6 -> "Помірний" to tactical.warningAmber
+        in 7..8 -> "Сильний" to tactical.warningOrange
+        else -> "Нестерпний" to tactical.dangerCrimson
     }
 
-    TacticalGlassCard {
+    InlineWidgetSurface(
+        modifier = modifier,
+        accentBorderColor = if (verdict.hasHardBlock) {
+            tactical.dangerCrimson.copy(alpha = 0.65f)
+        } else {
+            tactical.safeGreen.copy(alpha = 0.65f)
+        }
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -356,92 +238,73 @@ private fun PainScaleSliderCard(
             Text(
                 text = "Шкала болю (1–10)",
                 style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
             )
             TacticalStatusPill(
-                text = "$painScore / 10 • $labelUk",
-                containerColor = badgeColor.copy(alpha = 0.18f),
-                contentColor = badgeColor
+                text = "$clampedPain / 10 • $painLabelUk",
+                containerColor = painColor.copy(alpha = 0.18f),
+                contentColor = painColor
             )
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
-
         Slider(
-            value = painScore.toFloat(),
-            onValueChange = { onPainChange(it.roundToInt().coerceIn(1, 10)) },
+            value = clampedPain.toFloat(),
+            onValueChange = { onPainScoreChanged(it.roundToInt().coerceIn(1, 10)) },
             valueRange = 1f..10f,
             steps = 8,
             colors = SliderDefaults.colors(
-                thumbColor = badgeColor,
-                activeTrackColor = badgeColor,
-                inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant
+                thumbColor = painColor,
+                activeTrackColor = painColor,
+                inactiveTrackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
             )
         )
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(text = "1 (мінімальний)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(text = "5 (помірний)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(text = "10 (максимальний)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
+        Spacer(modifier = Modifier.height(6.dp))
 
-@Composable
-private fun MedicationSafetyVerdictCard(
-    verdict: GatekeeperProtocolVerdict
-) {
-    val tactical = LocalTacticalColors.current
-
-    TacticalGlassCard(
-        accentBorderColor = if (verdict.hasHardBlock) tactical.dangerCrimson.copy(alpha = 0.7f) else tactical.safeGreen
-    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 imageVector = Icons.Rounded.VerifiedUser,
                 contentDescription = null,
-                tint = if (verdict.hasHardBlock) tactical.dangerCrimson else tactical.safeGreen
+                tint = if (verdict.hasHardBlock) tactical.dangerCrimson else tactical.safeGreen,
+                modifier = Modifier.size(18.dp)
             )
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = "Фармакологічний шлюз безпеки",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
+                text = "Шлюз безпеки ліків (CWMP / IFAK)",
+                style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurface
             )
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
-        MedicationEvaluationRow(evaluation = verdict.nonSelectiveNsaids)
-        Spacer(modifier = Modifier.height(8.dp))
-        MedicationEvaluationRow(evaluation = verdict.cwmpParacetamol)
-        Spacer(modifier = Modifier.height(8.dp))
-        MedicationEvaluationRow(evaluation = verdict.cwmpMeloxicam)
+        CompactMedicationRow(evaluation = verdict.nonSelectiveNsaids)
+        Spacer(modifier = Modifier.height(6.dp))
+        CompactMedicationRow(evaluation = verdict.cwmpParacetamol)
+        Spacer(modifier = Modifier.height(6.dp))
+        CompactMedicationRow(evaluation = verdict.cwmpMeloxicam)
     }
 }
 
 @Composable
-private fun MedicationEvaluationRow(evaluation: MedicationEvaluation) {
+private fun CompactMedicationRow(evaluation: MedicationEvaluation) {
     val tactical = LocalTacticalColors.current
     val permitted = evaluation.decision == MedicationDecision.PERMITTED
     val accent: Color = if (permitted) tactical.safeGreen else tactical.dangerCrimson
     val bg: Color = if (permitted) tactical.safeGreenContainer else tactical.dangerCrimsonContainer
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         color = bg,
         border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(10.dp)) {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -451,12 +314,13 @@ private fun MedicationEvaluationRow(evaluation: MedicationEvaluation) {
                         imageVector = if (permitted) Icons.Rounded.CheckCircle else Icons.Rounded.Block,
                         contentDescription = null,
                         tint = accent,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = evaluation.medicationNameUk,
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
@@ -467,18 +331,80 @@ private fun MedicationEvaluationRow(evaluation: MedicationEvaluation) {
                 )
             }
             if (evaluation.dosageUk != null) {
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 Text(
-                    text = "Дозування: ${evaluation.dosageUk}",
-                    style = MaterialTheme.typography.labelMedium,
+                    text = evaluation.dosageUk,
+                    style = MaterialTheme.typography.labelSmall,
                     color = accent
                 )
             }
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(3.dp))
             Text(
                 text = evaluation.explanationUk,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+/**
+ * Inline action button at the end of a triage card saving DD Form 1380 directly to Room
+ * so it appears immediately in the "Збережені" tab.
+ */
+@Composable
+fun InlineSaveCasualtyCardAction(
+    isSaved: Boolean,
+    onSaveClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tactical = LocalTacticalColors.current
+
+    if (isSaved) {
+        Surface(
+            modifier = modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            color = tactical.safeGreenContainer,
+            border = BorderStroke(1.dp, tactical.safeGreen.copy(alpha = 0.55f))
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = null,
+                    tint = tactical.safeGreen,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Картку DD Form 1380 збережено у вкладці «Збережені»",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = tactical.safeGreen
+                )
+            }
+        }
+    } else {
+        OutlinedButton(
+            onClick = onSaveClick,
+            modifier = modifier
+                .fillMaxWidth()
+                .height(46.dp),
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, tactical.khakiAccent.copy(alpha = 0.75f))
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.BookmarkAdd,
+                contentDescription = null,
+                tint = tactical.khakiAccent,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "Зберегти картку пораненого (DD Form 1380)",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface
             )
         }
     }

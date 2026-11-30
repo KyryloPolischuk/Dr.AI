@@ -260,7 +260,7 @@ class Tier3LocalLlmEngine(
         profile: MedicalProfileEntity?,
         clinicalState: CasualtyClinicalState
     ): String = buildString {
-        appendLine("Ти — ТакМед ШІ, офлайн-асистент тактичної медицини (TCCC) та невідкладної допомоги.")
+        appendLine("Ти — Dr. AI, офлайн-асистент тактичної медицини (TCCC) та невідкладної допомоги.")
         appendLine("СУВОРІ ПРАВИЛА:")
         appendLine("1. Відповідай ВИКЛЮЧНО українською мовою, стисло та покроково.")
         appendLine("2. Дотримуйся пріоритетів протоколу M.A.R.C.H.")

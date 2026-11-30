@@ -16,13 +16,23 @@ import androidx.core.view.WindowCompat
 import com.tacmed.ai.data.preferences.AppThemeMode
 
 /**
- * Extended tactical color tokens for glassmorphism cards and clinical warning states.
+ * Extended Dr. AI tactical color tokens combining Figma's olive/sage canvas & obsidian/white
+ * cards with tactical khaki, lime critical accents, and floating liquid-glass navigation surfaces.
  */
 data class TacticalExtendedColors(
-    val glassSurface: Color,
-    val glassBorder: Color,
+    val canvasTop: Color,
+    val canvasBottom: Color,
+    val onCanvasPrimary: Color,
+    val onCanvasSecondary: Color,
+    val cardSurface: Color,
+    val nestedCardSurface: Color,
+    val cardBorder: Color,
+    val navGlassSurface: Color,
+    val navGlassRim: Color,
     val criticalAccent: Color,
     val onCriticalAccent: Color,
+    val brandCoral: Color,
+    val brandCrimson: Color,
     val warningAmber: Color,
     val warningAmberContainer: Color,
     val warningOrange: Color,
@@ -36,10 +46,19 @@ data class TacticalExtendedColors(
 
 val LocalTacticalColors = staticCompositionLocalOf {
     TacticalExtendedColors(
-        glassSurface = TacticalGlassCardDark,
-        glassBorder = TacticalGlassBorderDark,
+        canvasTop = TacticalOliveCanvasDarkTop,
+        canvasBottom = TacticalOliveCanvasDarkBottom,
+        onCanvasPrimary = Color.White,
+        onCanvasSecondary = Color(0xFFE1E8DC),
+        cardSurface = TacticalObsidianCard,
+        nestedCardSurface = TacticalObsidianNested,
+        cardBorder = TacticalGlassBorderDark,
+        navGlassSurface = TacticalNavGlassDark,
+        navGlassRim = TacticalNavRimDark,
         criticalAccent = TacticalLimeAccent,
         onCriticalAccent = TacticalLimeOnAccent,
+        brandCoral = DrAiCrossCoral,
+        brandCrimson = DrAiCrossCrimson,
         warningAmber = TacticalAlertAmber,
         warningAmberContainer = TacticalAlertAmberContainerDark,
         warningOrange = TacticalAlertOrange,
@@ -58,16 +77,16 @@ private val TacticalDarkColorScheme = darkColorScheme(
     primaryContainer = TacticalOliveContainer,
     onPrimaryContainer = TacticalLimeAccent,
     secondary = TacticalKhaki,
-    onSecondary = TacticalObsidianBlack,
-    secondaryContainer = Color(0xFF2B2A22),
+    onSecondary = TacticalObsidianCard,
+    secondaryContainer = Color(0xFF28271F),
     onSecondaryContainer = TacticalKhaki,
-    tertiary = Color(0xFF6B8454),
-    onTertiary = TacticalObsidianBlack,
-    background = TacticalObsidianBlack,
-    onBackground = TacticalTextPrimaryDark,
-    surface = TacticalDarkOliveSurface,
+    tertiary = Color(0xFF7B9365),
+    onTertiary = TacticalObsidianCard,
+    background = TacticalOliveCanvasDarkTop,
+    onBackground = Color.White,
+    surface = TacticalObsidianCard,
     onSurface = TacticalTextPrimaryDark,
-    surfaceVariant = Color(0xFF1F271B),
+    surfaceVariant = TacticalObsidianNested,
     onSurfaceVariant = TacticalTextSecondaryDark,
     outline = TacticalGlassBorderDark,
     error = TacticalAlertCrimson,
@@ -84,14 +103,14 @@ private val TacticalLightColorScheme = lightColorScheme(
     secondary = TacticalKhakiSecondaryLight,
     onSecondary = Color.White,
     secondaryContainer = Color(0xFFE7E2CF),
-    onSecondaryContainer = Color(0xFF3E3826),
+    onSecondaryContainer = Color(0xFF3A3422),
     tertiary = Color(0xFF4F6B35),
     onTertiary = Color.White,
-    background = TacticalParchmentLight,
+    background = TacticalSageCanvasLightTop,
     onBackground = TacticalTextPrimaryLight,
-    surface = TacticalSurfaceLight,
+    surface = TacticalWhiteCard,
     onSurface = TacticalTextPrimaryLight,
-    surfaceVariant = Color(0xFFE8E6DA),
+    surfaceVariant = TacticalWhiteNested,
     onSurfaceVariant = TacticalTextSecondaryLight,
     outline = TacticalGlassBorderLight,
     error = Color(0xFFDC2626),
@@ -114,10 +133,19 @@ fun TacMedTheme(
     val colorScheme = if (useDarkTheme) TacticalDarkColorScheme else TacticalLightColorScheme
     val extendedColors = if (useDarkTheme) {
         TacticalExtendedColors(
-            glassSurface = TacticalGlassCardDark,
-            glassBorder = TacticalGlassBorderDark,
+            canvasTop = TacticalOliveCanvasDarkTop,
+            canvasBottom = TacticalOliveCanvasDarkBottom,
+            onCanvasPrimary = Color.White,
+            onCanvasSecondary = Color(0xFFE4EBE0),
+            cardSurface = TacticalObsidianCard,
+            nestedCardSurface = TacticalObsidianNested,
+            cardBorder = TacticalGlassBorderDark,
+            navGlassSurface = TacticalNavGlassDark,
+            navGlassRim = TacticalNavRimDark,
             criticalAccent = TacticalLimeAccent,
             onCriticalAccent = TacticalLimeOnAccent,
+            brandCoral = DrAiCrossCoral,
+            brandCrimson = DrAiCrossCrimson,
             warningAmber = TacticalAlertAmber,
             warningAmberContainer = TacticalAlertAmberContainerDark,
             warningOrange = TacticalAlertOrange,
@@ -130,10 +158,19 @@ fun TacMedTheme(
         )
     } else {
         TacticalExtendedColors(
-            glassSurface = TacticalGlassCardLight,
-            glassBorder = TacticalGlassBorderLight,
+            canvasTop = TacticalSageCanvasLightTop,
+            canvasBottom = TacticalSageCanvasLightBottom,
+            onCanvasPrimary = TacticalTextPrimaryLight,
+            onCanvasSecondary = Color(0xFF3B4536),
+            cardSurface = TacticalWhiteCard,
+            nestedCardSurface = TacticalWhiteNested,
+            cardBorder = TacticalGlassBorderLight,
+            navGlassSurface = TacticalNavGlassLight,
+            navGlassRim = TacticalNavRimLight,
             criticalAccent = TacticalOlivePrimaryLight,
             onCriticalAccent = Color.White,
+            brandCoral = DrAiCrossCoral,
+            brandCrimson = DrAiCrossCrimson,
             warningAmber = Color(0xFFD97706),
             warningAmberContainer = Color(0xFFFEF3C7),
             warningOrange = Color(0xFFEA580C),
@@ -152,9 +189,9 @@ fun TacMedTheme(
             val window = (view.context as? Activity)?.window
             if (window != null) {
                 @Suppress("DEPRECATION")
-                window.statusBarColor = colorScheme.background.toArgb()
+                window.statusBarColor = extendedColors.canvasTop.toArgb()
                 @Suppress("DEPRECATION")
-                window.navigationBarColor = colorScheme.surface.toArgb()
+                window.navigationBarColor = extendedColors.canvasBottom.toArgb()
                 WindowCompat.getInsetsController(window, view).apply {
                     isAppearanceLightStatusBars = !useDarkTheme
                     isAppearanceLightNavigationBars = !useDarkTheme

@@ -1,9 +1,18 @@
 package com.tacmed.ai
 
 import android.app.Application
+import com.tacmed.ai.di.AppContainer
 
 /**
- * Application entry point for TacMedAI.
- * Manual DI container and WorkManager configuration will be initialized here after plan approval.
+ * Application entry point for TacMedAI hosting the Manual DI [AppContainer].
  */
-class TacMedApplication : Application()
+class TacMedApplication : Application() {
+
+    lateinit var container: AppContainer
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        container = AppContainer(this)
+    }
+}

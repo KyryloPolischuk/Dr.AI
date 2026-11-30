@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -27,15 +28,22 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TimePickerDefaults
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,6 +66,17 @@ import com.tacmed.ai.ui.components.DrAiScreenHeader
 import com.tacmed.ai.ui.components.TacticalGlassCard
 import com.tacmed.ai.ui.components.TacticalStatusPill
 import com.tacmed.ai.ui.theme.LocalTacticalColors
+
+private val STANDARD_BLOOD_TYPES = listOf(
+    "O(I) Rh+",
+    "O(I) Rh-",
+    "A(II) Rh+",
+    "A(II) Rh-",
+    "B(III) Rh+",
+    "B(III) Rh-",
+    "AB(IV) Rh+",
+    "AB(IV) Rh-"
+)
 
 @Composable
 fun ProfileScreen(
@@ -447,81 +466,174 @@ private fun ReminderCommandCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun EditMedicalProfileDialog(
     profile: MedicalProfileEntity,
     onDismiss: () -> Unit,
     onSave: (String, Int, Int, Int, String, String, String, String) -> Unit
 ) {
+    val tactical = LocalTacticalColors.current
+
     var fullName by remember { mutableStateOf(profile.fullName) }
     var ageText by remember { mutableStateOf(profile.age.toString()) }
     var heightText by remember { mutableStateOf(profile.heightCm.toString()) }
     var weightText by remember { mutableStateOf(profile.weightKg.toString()) }
-    var bloodType by remember { mutableStateOf(profile.bloodType) }
+    var selectedBloodType by remember {
+        mutableStateOf(
+            if (profile.bloodType in STANDARD_BLOOD_TYPES) profile.bloodType else STANDARD_BLOOD_TYPES.first()
+        )
+    }
+    var bloodMenuExpanded by remember { mutableStateOf(false) }
     var allergies by remember { mutableStateOf(profile.allergies) }
     var diagnoses by remember { mutableStateOf(profile.specialDiagnoses) }
     var notes by remember { mutableStateOf(profile.emergencyNotes) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(text = "Редагування профілю") },
+        containerColor = tactical.dialogSurface,
+        tonalElevation = 0.dp,
+        shape = RoundedCornerShape(26.dp),
+        title = {
+            Text(
+                text = "Редагування профілю",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedTextField(
                     value = fullName,
                     onValueChange = { fullName = it },
-                    label = { Text("ПІБ") },
-                    singleLine = true
+                    label = { Text("ПІБ", maxLines = 1) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+
+                // Compact single-line numeric fields with strict numeric keyboard
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     OutlinedTextField(
                         value = ageText,
-                        onValueChange = { ageText = it.filter(Char::isDigit) },
-                        label = { Text("Вік") },
+                        onValueChange = { ageText = it.filter(Char::isDigit).take(3) },
+                        label = {
+                            Text(
+                                text = "Вік",
+                                maxLines = 1,
+                                softWrap = false,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                        singleLine = true
+                        modifier = Modifier.weight(0.84f),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp)
                     )
                     OutlinedTextField(
                         value = heightText,
-                        onValueChange = { heightText = it.filter(Char::isDigit) },
-                        label = { Text("Зріст (см)") },
+                        onValueChange = { heightText = it.filter(Char::isDigit).take(3) },
+                        label = {
+                            Text(
+                                text = "Зріст, см",
+                                maxLines = 1,
+                                softWrap = false,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                        singleLine = true
+                        modifier = Modifier.weight(1.12f),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp)
                     )
                     OutlinedTextField(
                         value = weightText,
-                        onValueChange = { weightText = it.filter(Char::isDigit) },
-                        label = { Text("Вага (кг)") },
+                        onValueChange = { weightText = it.filter(Char::isDigit).take(3) },
+                        label = {
+                            Text(
+                                text = "Вага, кг",
+                                maxLines = 1,
+                                softWrap = false,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                        singleLine = true
+                        modifier = Modifier.weight(1.04f),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp)
                     )
                 }
-                OutlinedTextField(
-                    value = bloodType,
-                    onValueChange = { bloodType = it },
-                    label = { Text("Група крові та Rh") },
-                    singleLine = true
-                )
+
+                // Material 3 ExposedDropdownMenuBox for standard blood types
+                ExposedDropdownMenuBox(
+                    expanded = bloodMenuExpanded,
+                    onExpandedChange = { bloodMenuExpanded = !bloodMenuExpanded },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = selectedBloodType,
+                        onValueChange = {},
+                        readOnly = true,
+                        singleLine = true,
+                        label = { Text("Група крові та Rh", maxLines = 1) },
+                        trailingIcon = {
+                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = bloodMenuExpanded)
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                            .fillMaxWidth()
+                    )
+                    ExposedDropdownMenu(
+                        expanded = bloodMenuExpanded,
+                        onDismissRequest = { bloodMenuExpanded = false },
+                        containerColor = tactical.dialogSurface
+                    ) {
+                        STANDARD_BLOOD_TYPES.forEach { bloodOption ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = bloodOption,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                onClick = {
+                                    selectedBloodType = bloodOption
+                                    bloodMenuExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = allergies,
                     onValueChange = { allergies = it },
-                    label = { Text("Алергії (через кому)") }
+                    label = { Text("Алергії (через кому)", maxLines = 1) },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = diagnoses,
                     onValueChange = { diagnoses = it },
-                    label = { Text("Особливі діагнози") }
+                    label = { Text("Особливі діагнози", maxLines = 1) },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it },
-                    label = { Text("Екстрені примітки") }
+                    label = { Text("Екстрені примітки", maxLines = 1) },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
         },
@@ -533,14 +645,22 @@ private fun EditMedicalProfileDialog(
                         ageText.toIntOrNull() ?: profile.age,
                         heightText.toIntOrNull() ?: profile.heightCm,
                         weightText.toIntOrNull() ?: profile.weightKg,
-                        bloodType,
+                        selectedBloodType,
                         allergies,
                         diagnoses,
                         notes
                     )
-                }
+                },
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = tactical.criticalAccent,
+                    contentColor = tactical.onCriticalAccent
+                )
             ) {
-                Text(stringResource(id = R.string.profile_save))
+                Text(
+                    text = stringResource(id = R.string.profile_save),
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         },
         dismissButton = {
@@ -551,72 +671,99 @@ private fun EditMedicalProfileDialog(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ReminderEditorDialog(
     existing: ReminderCommandEntity?,
     onDismiss: () -> Unit,
     onSave: (title: String, dosageNote: String, hour: Int, minute: Int, repeatDaily: Boolean) -> Unit
 ) {
+    val tactical = LocalTacticalColors.current
+
     var title by remember { mutableStateOf(existing?.title ?: "") }
     var dosageNote by remember { mutableStateOf(existing?.dosageNote ?: "") }
     var hour by remember { mutableIntStateOf(existing?.hour ?: 9) }
     var minute by remember { mutableIntStateOf(existing?.minute ?: 0) }
     var repeatDaily by remember { mutableStateOf(existing?.repeatDaily ?: true) }
+    var showTimePickerDialog by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = tactical.dialogSurface,
+        tonalElevation = 0.dp,
+        shape = RoundedCornerShape(26.dp),
         title = {
-            Text(text = if (existing == null) "Нове нагадування" else "Редагувати нагадування")
+            Text(
+                text = if (existing == null) "Нове нагадування" else "Редагувати нагадування",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("Команда (напр. «Вколоти інсулін»)") },
-                    singleLine = true
+                    label = { Text("Назва нагадування", maxLines = 1) },
+                    placeholder = { Text("Напр. «Вколоти інсулін»") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = dosageNote,
                     onValueChange = { dosageNote = it },
-                    label = { Text("Дозування / примітка") }
+                    label = { Text("Дозування / примітка", maxLines = 1) },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
                 )
 
-                Text(
-                    text = "Час сповіщення: %02d:%02d".format(hour, minute),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
+                // Styled tappable time field opening the standard Material 3 24-hour TimePicker
+                Surface(
+                    onClick = { showTimePickerDialog = true },
+                    shape = RoundedCornerShape(16.dp),
+                    color = tactical.nestedCardSurface,
+                    border = BorderStroke(1.dp, tactical.cardBorder),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Година", style = MaterialTheme.typography.labelSmall)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedButton(onClick = { hour = (hour + 23) % 24 }) { Text("-") }
-                            Text(
-                                text = "%02d".format(hour),
-                                modifier = Modifier.padding(horizontal = 10.dp),
-                                style = MaterialTheme.typography.titleMedium
+                            Icon(
+                                imageVector = Icons.Rounded.AccessTime,
+                                contentDescription = null,
+                                tint = tactical.criticalAccent,
+                                modifier = Modifier.size(22.dp)
                             )
-                            OutlinedButton(onClick = { hour = (hour + 1) % 24 }) { Text("+") }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "Час сповіщення",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "%02d:%02d".format(hour, minute),
+                                    style = MaterialTheme.typography.headlineSmall.copy(
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                         }
-                    }
 
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Хвилини", style = MaterialTheme.typography.labelSmall)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedButton(onClick = { minute = (minute + 55) % 60 }) { Text("-5") }
-                            Text(
-                                text = "%02d".format(minute),
-                                modifier = Modifier.padding(horizontal = 10.dp),
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            OutlinedButton(onClick = { minute = (minute + 5) % 60 }) { Text("+5") }
-                        }
+                        TacticalStatusPill(
+                            text = "Змінити",
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
                     }
                 }
 
@@ -625,7 +772,11 @@ private fun ReminderEditorDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(text = "Повторювати щодня", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = "Повторювати щодня",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                     Switch(checked = repeatDaily, onCheckedChange = { repeatDaily = it })
                 }
             }
@@ -633,9 +784,17 @@ private fun ReminderEditorDialog(
         confirmButton = {
             Button(
                 onClick = { onSave(title, dosageNote, hour, minute, repeatDaily) },
-                enabled = title.isNotBlank()
+                enabled = title.isNotBlank(),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = tactical.criticalAccent,
+                    contentColor = tactical.onCriticalAccent
+                )
             ) {
-                Text(stringResource(id = R.string.profile_save))
+                Text(
+                    text = stringResource(id = R.string.profile_save),
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         },
         dismissButton = {
@@ -644,4 +803,68 @@ private fun ReminderEditorDialog(
             }
         }
     )
+
+    if (showTimePickerDialog) {
+        val timePickerState = rememberTimePickerState(
+            initialHour = hour,
+            initialMinute = minute,
+            is24Hour = true
+        )
+        AlertDialog(
+            onDismissRequest = { showTimePickerDialog = false },
+            containerColor = tactical.dialogSurface,
+            tonalElevation = 0.dp,
+            shape = RoundedCornerShape(26.dp),
+            title = {
+                Text(
+                    text = "Оберіть час (24 год)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            },
+            text = {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    TimePicker(
+                        state = timePickerState,
+                        colors = TimePickerDefaults.colors(
+                            clockDialColor = tactical.nestedCardSurface,
+                            clockDialSelectedContentColor = tactical.onCriticalAccent,
+                            clockDialUnselectedContentColor = MaterialTheme.colorScheme.onSurface,
+                            selectorColor = tactical.criticalAccent,
+                            containerColor = tactical.dialogSurface,
+                            timeSelectorSelectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            timeSelectorUnselectedContainerColor = tactical.nestedCardSurface,
+                            timeSelectorSelectedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            timeSelectorUnselectedContentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        hour = timePickerState.hour
+                        minute = timePickerState.minute
+                        showTimePickerDialog = false
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = tactical.criticalAccent,
+                        contentColor = tactical.onCriticalAccent
+                    )
+                ) {
+                    Text(text = "Обрати", fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTimePickerDialog = false }) {
+                    Text(stringResource(id = R.string.profile_cancel))
+                }
+            }
+        )
+    }
 }

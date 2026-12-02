@@ -176,7 +176,8 @@ class HybridTriageDispatcherTest {
             queryUk: String,
             ragContext: List<RagProtocolDocument>,
             profile: MedicalProfileEntity?,
-            clinicalState: CasualtyClinicalState
+            clinicalState: CasualtyClinicalState,
+            conversationHistory: List<ConversationTurn>
         ): Flow<String> = flow {
             tokens.forEach { emit(it) }
         }

@@ -212,11 +212,11 @@ fun AssistantScreen(
                 onMarchEvent = viewModel::onMarchEvent,
                 onRecordTourniquet = viewModel::recordTourniquetApplied,
                 onRecordCprCycles = viewModel::recordCprCycles,
-                onChoiceClarified = { msgId, ctxId, selection ->
-                    viewModel.submitClarification(msgId, ctxId, selection)
+                onChoiceClarified = { msgId, _, selection ->
+                    viewModel.submitClarification(msgId, selection, isSliderValue = false)
                 },
-                onSliderClarified = { msgId, ctxId, value, label ->
-                    viewModel.submitClarification(msgId, ctxId, label, numericValue = value)
+                onSliderClarified = { msgId, _, _, label ->
+                    viewModel.submitClarification(msgId, label, isSliderValue = true)
                 },
                 onSaveCard = handleSaveCardClick,
                 onResetChat = viewModel::resetConversation

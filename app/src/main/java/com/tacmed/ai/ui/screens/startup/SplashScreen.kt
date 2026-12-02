@@ -44,8 +44,6 @@ import kotlinx.coroutines.launch
 
 private val SplashLightBg = Color(0xFFC2CCB9)
 private val SplashLightText = Color(0xFF0A0A0A)
-private val SplashDarkBgTop = Color(0xFF192017)
-private val SplashDarkBgBottom = Color(0xFF10150E)
 private val SplashDarkText = Color(0xFFF4F3EC)
 
 private val SplashPieceRed = Color(0xFFEB1C24)
@@ -118,9 +116,10 @@ fun SplashScreen(
         onSplashFinished()
     }
 
+    // Match the exact main Assistant screen background for a seamless Splash -> Home transition
     val backgroundModifier = if (tactical.isDark) {
         Modifier.background(
-            Brush.verticalGradient(colors = listOf(SplashDarkBgTop, SplashDarkBgBottom))
+            Brush.verticalGradient(colors = listOf(tactical.canvasTop, tactical.canvasBottom))
         )
     } else {
         Modifier.background(SplashLightBg)

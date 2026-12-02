@@ -4,7 +4,6 @@ import android.content.Context
 import com.google.mediapipe.tasks.genai.llminference.LlmInference
 import com.tacmed.ai.data.local.entity.MedicalProfileEntity
 import com.tacmed.ai.domain.safety.CasualtyClinicalState
-import com.tacmed.ai.domain.safety.MedicationDecision
 import com.tacmed.ai.domain.safety.MedicationSafetyGatekeeper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
@@ -16,8 +15,8 @@ import kotlinx.coroutines.flow.flowOn
 import java.io.File
 
 /**
- * Indicates whether Tier 3 inference executed on a sideloaded MediaPipe GenAI quantized model
- * or via the deterministic Offline Grounded RAG Streamer fallback.
+ * Indicates whether Tier 3 inference executes on a real on-device MediaPipe GenAI model
+ * or via the symptom-agnostic local RAG fallback when no .task/.bin weight file is installed.
  */
 enum class InferenceBackendMode {
     MEDIAPIPE_ON_DEVICE_LLM,
@@ -25,7 +24,7 @@ enum class InferenceBackendMode {
 }
 
 /**
- * Status snapshot exposed to the Settings diagnostics screen.
+ * Status snapshot for local model diagnostics.
  */
 data class LocalLlmStatus(
     val backendMode: InferenceBackendMode,
@@ -43,7 +42,8 @@ interface LocalLlmRuntime {
         queryUk: String,
         ragContext: List<RagProtocolDocument>,
         profile: MedicalProfileEntity?,
-        clinicalState: CasualtyClinicalState
+        clinicalState: CasualtyClinicalState,
+        conversationHistory: List<ConversationTurn> = emptyList()
     ): Flow<String>
 }
 
@@ -51,15 +51,18 @@ interface LocalLlmRuntime {
  * Tier 3 On-Device Quantized LLM Engine backed by MediaPipe GenAI ([LlmInference]).
  *
  * 100% OFFLINE:
- * - Loads a local .task / .bin / .litertlm model imported via SAF into app-private storage.
- * - Uses strictly Ukrainian TCCC clinical system prompts grounded in Tier 2 RAG chunks and Room profile.
- * - Automatically falls back to the Offline Grounded RAG Streamer when no model weight file is present,
- *   streaming token-by-token through the exact same [Flow] pipeline so the app works 100% out of the box.
+ * - Automatically scans `context.getExternalFilesDir("models")`
+ *   (`/sdcard/Android/data/com.tacmed.ai/files/models/`) and `context.filesDir/models/`
+ *   on initialization for any `.task`, `.bin`, or `.litertlm` MediaPipe weight file.
+ * - Feeds the model: (a) strict Ukrainian clinical prompt + universal `[WIDGET_*]` tag rules,
+ *   (b) active patient context ("Інша особа" vs "Мій профіль"), (c) recent conversation turns,
+ *   and (d) top-2 retrieved RAG chunks from `tccc_knowledge_uk.json`.
+ * - Contains ZERO hardcoded symptom-specific branches and ZERO hardcoded clarifying widgets.
  */
 class Tier3LocalLlmEngine(
     private val context: Context,
-    private val gatekeeper: MedicationSafetyGatekeeper,
-    private val fallbackTokenDelayMs: Long = 18L
+    @Suppress("UNUSED_PARAMETER") private val gatekeeper: MedicationSafetyGatekeeper,
+    private val fallbackTokenDelayMs: Long = 16L
 ) : LocalLlmRuntime {
 
     @Volatile
@@ -70,8 +73,15 @@ class Tier3LocalLlmEngine(
 
     private val modelLock = Any()
 
+    init {
+        // Ensure app external/internal models directories exist and auto-detect any sideloaded model
+        ensureModelsDirectories()
+        resolveAndInspectModel(null)
+    }
+
     /**
-     * Scans app-private models directory or an explicit custom path for a MediaPipe LLM weight file.
+     * Scans explicit path, external app files dir (`getExternalFilesDir("models")`),
+     * and internal app files dir (`filesDir/models/`) for a MediaPipe LLM weight file.
      */
     fun resolveAndInspectModel(customModelPath: String? = null): LocalLlmStatus {
         val candidate = findValidModelFile(customModelPath)
@@ -89,35 +99,44 @@ class Tier3LocalLlmEngine(
                 backendMode = InferenceBackendMode.GROUNDED_LOCAL_RAG_FALLBACK,
                 activeModelPath = null,
                 activeModelName = null,
-                statusDescriptionUk = "Ваги моделі (.task / .bin) не імпортовано — активний локальний RAG-синтез із потоковою генерацією (100% офлайн)."
+                statusDescriptionUk = "Локальні ваги моделі (.task / .bin) не знайдено — працює локальний RAG-режим (100% офлайн)."
             )
         }
     }
 
     override fun currentBackendMode(): InferenceBackendMode {
-        return if (findValidModelFile(activeModelPath) != null) {
-            InferenceBackendMode.MEDIAPIPE_ON_DEVICE_LLM
-        } else {
-            InferenceBackendMode.GROUNDED_LOCAL_RAG_FALLBACK
+        val found = findValidModelFile(activeModelPath)
+        if (found != null) {
+            activeModelPath = found.absolutePath
+            return InferenceBackendMode.MEDIAPIPE_ON_DEVICE_LLM
         }
+        return InferenceBackendMode.GROUNDED_LOCAL_RAG_FALLBACK
     }
 
-    /**
-     * Streams Ukrainian clinical guidance token-by-token from MediaPipe [LlmInference] if loaded,
-     * or via the Offline Grounded RAG Streamer fallback otherwise.
-     */
     override fun streamResponse(
         queryUk: String,
         ragContext: List<RagProtocolDocument>,
         profile: MedicalProfileEntity?,
-        clinicalState: CasualtyClinicalState
+        clinicalState: CasualtyClinicalState,
+        conversationHistory: List<ConversationTurn>
     ): Flow<String> {
         val modelFile = findValidModelFile(activeModelPath)
         if (modelFile != null) {
-            val promptUk = buildUkrainianSystemPrompt(queryUk, ragContext, profile, clinicalState)
+            val promptUk = buildUkrainianSystemPrompt(
+                queryUk = queryUk,
+                ragContext = ragContext,
+                profile = profile,
+                clinicalState = clinicalState,
+                conversationHistory = conversationHistory
+            )
             return streamFromMediaPipe(modelFile, promptUk)
         }
-        return streamGroundedLocalRagFallback(queryUk, ragContext, profile, clinicalState)
+        return streamGroundedLocalRagFallback(
+            queryUk = queryUk,
+            ragContext = ragContext,
+            profile = profile,
+            conversationHistory = conversationHistory
+        )
     }
 
     fun releaseModel() {
@@ -140,14 +159,13 @@ class Tier3LocalLlmEngine(
                 }
             }
         } catch (e: Exception) {
-            // Gracefully emit an offline notice and complete cleanly rather than crashing in the field
             trySend(
-                "⚠️ Не вдалося ініціалізувати локальні ваги MediaPipe (${modelFile.name}): ${e.localizedMessage ?: "помилка середовища"}. " +
-                    "Використовуйте протоколи M.A.R.C.H. та локальну базу знань."
+                "Не вдалося запустити локальну модель (${modelFile.name}): ${e.localizedMessage ?: "помилка ініціалізації"}. " +
+                    "Опишіть ключові симптоми ще раз або скористайтеся екстреними підказками."
             )
             close()
         }
-        awaitClose { /* MediaPipe callback completes naturally */ }
+        awaitClose { /* MediaPipe native callback terminates on done=true */ }
     }.flowOn(Dispatchers.IO)
 
     private fun getOrCreateInference(modelFile: File): LlmInference {
@@ -159,7 +177,7 @@ class Tier3LocalLlmEngine(
             runCatching { existing?.close() }
             val options = LlmInference.LlmInferenceOptions.builder()
                 .setModelPath(modelFile.absolutePath)
-                .setMaxTokens(512)
+                .setMaxTokens(1024)
                 .setMaxTopK(32)
                 .build()
             val created = LlmInference.createFromOptions(context.applicationContext, options)
@@ -173,15 +191,14 @@ class Tier3LocalLlmEngine(
         queryUk: String,
         ragContext: List<RagProtocolDocument>,
         profile: MedicalProfileEntity?,
-        clinicalState: CasualtyClinicalState
+        conversationHistory: List<ConversationTurn>
     ): Flow<String> = flow {
         val composedUk = composeGroundedUkrainianResponse(
             queryUk = queryUk,
             ragContext = ragContext,
             profile = profile,
-            clinicalState = clinicalState
+            conversationHistory = conversationHistory
         )
-        // Stream word-by-word to preserve identical UX & Gatekeeper streaming pipeline
         val tokens = composedUk.split(Regex("(?<=\\s)"))
         for (token in tokens) {
             emit(token)
@@ -192,119 +209,156 @@ class Tier3LocalLlmEngine(
     }.flowOn(Dispatchers.Default)
 
     /**
-     * Composes a clean, natural Ukrainian clinical response when no MediaPipe weight file is installed.
-     * Avoids technical jargon, avoids dumping M.A.R.C.H. on everyday symptoms, and only references
-     * personal profile details when clinically relevant.
+     * Symptom-agnostic local fallback used ONLY when no MediaPipe .task/.bin model file is installed.
+     * Contains ZERO hardcoded symptom-specific branches and ZERO hardcoded clarifying widgets.
      */
     internal fun composeGroundedUkrainianResponse(
         queryUk: String,
         ragContext: List<RagProtocolDocument>,
         profile: MedicalProfileEntity?,
-        clinicalState: CasualtyClinicalState
+        conversationHistory: List<ConversationTurn>
     ): String {
         return buildString {
-            if (ragContext.isNotEmpty()) {
-                val primary = ragContext.first()
+            val primary = ragContext.firstOrNull()
+            if (primary != null) {
                 append(primary.summaryUk)
                 append("\n\nЩо робити зараз:\n")
-                primary.stepsUk.take(4).forEach { step ->
+                primary.stepsUk.forEach { step ->
                     append(step).append("\n")
                 }
                 if (primary.contraindicationsUk.isNotBlank()) {
                     append("\nВажливо: ").append(primary.contraindicationsUk)
                 }
             } else {
-                append("Щоб дати точний і безпечний план дій, уточніть, будь ласка, характер симптомів нижче.\n\n")
-                append("Поки що базові кроки:\n")
-                append("1. Переконайтеся, що людина перебуває у безпечному місці, у свідомості та дихає рівно.\n")
-                append("2. Якщо є раптовий сильний біль, задишка, кровотеча або сплутаність свідомості — негайно зверніться по екстрену допомогу (103).\n")
-                append("3. Оберіть найближчий варіант нижче або опишіть симптоми детальніше.")
+                if (conversationHistory.isNotEmpty()) {
+                    append("Зафіксовано ваше уточнення («").append(queryUk.trim()).append("»).\n\n")
+                } else {
+                    append("Щоб підібрати точний протокол першої допомоги, опишіть симптоми детальніше (що саме турбує, як давно почалося, чи є травма, кровотеча, гарячка або задишка).\n\n")
+                }
+                append("Базові кроки безпеки:\n")
+                append("1. Переконайтеся, що людина у свідомості, дихає рівно та перебуває в безпечному місці.\n")
+                append("2. При раптовому погіршенні, задишці, сильному болю, кровотечі або втраті свідомості негайно зателефонуйте 103.")
             }
 
-            val profileHint = buildRelevantProfileHint(queryUk, profile)
-            if (profileHint != null) {
-                append("\n\n").append(profileHint)
+            if (profile != null && (profile.allergies.isNotBlank() || profile.specialDiagnoses.isNotBlank())) {
+                val contextParts = buildList {
+                    if (profile.allergies.isNotBlank()) add("алергії: ${profile.allergies}")
+                    if (profile.specialDiagnoses.isNotBlank()) add("діагнози: ${profile.specialDiagnoses}")
+                }
+                append("\n\nВрахуйте дані вашого профілю (${contextParts.joinToString("; ")}).")
             }
         }.trim()
     }
 
-    private fun buildRelevantProfileHint(
-        queryUk: String,
-        profile: MedicalProfileEntity?
-    ): String? {
-        if (profile == null) return null
-        val q = queryUk.lowercase()
-        val notes = mutableListOf<String>()
-
-        val isMetabolicSymptom = listOf(
-            "блювот", "нудот", "слабк", "памороч", "цукор", "діабет", "інсулін", "піт", "тремт", "температур", "зомл"
-        ).any { q.contains(it) }
-        if (isMetabolicSymptom && profile.specialDiagnoses.contains("діабет", ignoreCase = true)) {
-            notes += "З огляду на ваш діагноз (${profile.specialDiagnoses}), перевірте рівень глюкози крові."
-        }
-
-        val isMedicationOrAllergyQuery = listOf(
-            "лік", "таблет", "знебол", "антибіот", "препарат", "алергі", "висип", "набряк", "температур"
-        ).any { q.contains(it) }
-        if (isMedicationOrAllergyQuery && profile.allergies.isNotBlank()) {
-            notes += "Врахуйте зафіксовані алергії профілю: ${profile.allergies}."
-        }
-
-        return notes.takeIf { it.isNotEmpty() }?.joinToString(" ")
-    }
-
     /**
-     * Builds a strictly Ukrainian, TCCC-grounded prompt for the on-device MediaPipe LLM.
+     * Builds the universal Ukrainian clinical prompt fed to the on-device MediaPipe LLM:
+     * (a) Strict Ukrainian medical persona + universal [WIDGET_*] structured tag instructions,
+     * (b) Active patient context ("Інша особа" vs "Мій профіль"),
+     * (c) Recent multi-turn conversation history (last 6 turns),
+     * (d) Top-2 retrieved Ukrainian RAG chunks from tccc_knowledge_uk.json.
      */
     internal fun buildUkrainianSystemPrompt(
         queryUk: String,
         ragContext: List<RagProtocolDocument>,
         profile: MedicalProfileEntity?,
-        clinicalState: CasualtyClinicalState
+        clinicalState: CasualtyClinicalState,
+        conversationHistory: List<ConversationTurn> = emptyList()
     ): String = buildString {
-        appendLine("Ти — Dr. AI, офлайн-асистент тактичної медицини (TCCC) та невідкладної допомоги.")
-        appendLine("СУВОРІ ПРАВИЛА:")
-        appendLine("1. Відповідай ВИКЛЮЧНО українською мовою, стисло та покроково.")
-        appendLine("2. Дотримуйся пріоритетів протоколу M.A.R.C.H.")
+        appendLine("Ти — Dr. AI, спокійний і точний офлайн-асистент тактичної та невідкладної медицини.")
+        appendLine("СУВОРІ ПРАВИЛА ВІДПОВІДІ:")
+        appendLine("1. Відповідай ВИКЛЮЧНО природною українською мовою: коротка оцінка стану → чіткі пронумеровані кроки дій.")
+        appendLine("2. Не пиши технічних заголовків, не згадуй RAG, рівні диспетчера чи назву моделі.")
         appendLine("3. НІКОЛИ не рекомендуй НПЗЗ (Ібупрофен, Аспірин, Кеторолак) при кровотечі або підозрі на неї.")
-        appendLine("4. Дозволяй CWMP/IFAK (Парацетамол, Мелоксикам) ЛИШЕ якщо поранений у свідомості та без проникаючого поранення тулуба.")
+        appendLine("4. Пероральні ліки CWMP/IFAK (Парацетамол, Мелоксикам) допустимі ЛИШЕ якщо людина у свідомості та без проникаючого поранення тулуба.")
+        appendLine("5. Не нав'язуй бойовий протокол M.A.R.C.H. для звичайних нетравматичних скарг, якщо немає травми, кровотечі, шоку чи втрати свідомості.")
         appendLine()
-        appendLine("Поточний стан пораненого:")
-        appendLine("- Етап M.A.R.C.H.: ${clinicalState.currentStage.code} (${clinicalState.currentStage.titleUk})")
-        appendLine("- Масивна кровотеча: ${formatTriStateUk(clinicalState.hasMassiveHemorrhage)}")
-        appendLine("- Свідомість: ${formatTriStateUk(clinicalState.isConscious)}")
-        appendLine("- Проникаюче поранення тулуба: ${formatTriStateUk(clinicalState.hasPenetratingTorsoTrauma)}")
+        appendLine("ПРАВИЛО ІНТЕРАКТИВНИХ ВІДЖЕТІВ УТОЧНЕННЯ:")
+        appendLine("Якщо для точного плану дій потрібно уточнити інформацію щодо конкретної скарги користувача, додай у САМОМУ КІНЦІ відповіді ОДИН із двох блоків:")
+        appendLine("• Для вибору з 3–4 клінічно релевантних варіантів:")
+        appendLine("[WIDGET_TITLE]: <коротке уточнювальне питання українською>")
+        appendLine("[WIDGET_OPTIONS]: <Варіант 1> | <Варіант 2> | <Варіант 3> | <Варіант 4>")
+        appendLine("• Або для числової шкали (наприклад, температура чи сила болю):")
+        appendLine("[WIDGET_SLIDER]: <назва шкали українською> | <мін> | <макс> | <одиниця>")
+        appendLine("Коли інформації вже достатньо для чіткого покрокового плану першої допомоги — НЕ додавай жодних тегів [WIDGET_*].")
+        appendLine()
+
+        // (b) Active Patient Context ("Інша особа" vs "Мій профіль")
         if (profile != null) {
-            appendLine("- Алергії пацієнта: ${profile.allergies.ifBlank { "немає" }}")
-            appendLine("- Діагнози пацієнта: ${profile.specialDiagnoses.ifBlank { "немає" }}")
+            appendLine("Контекст пацієнта: МІЙ ПРОФІЛЬ (${profile.fullName}, ${profile.age} р.).")
+            if (profile.allergies.isNotBlank()) {
+                appendLine("- Алергії: ${profile.allergies}")
+            }
+            if (profile.specialDiagnoses.isNotBlank()) {
+                appendLine("- Особливі діагнози: ${profile.specialDiagnoses}")
+            }
+            appendLine("Згадуй дані профілю лише тоді, коли це клінічно важливо для поточного звернення.")
+        } else {
+            appendLine("Контекст пацієнта: ІНША ОСОБА (не використовуй особисті дані власника телефона).")
         }
+
+        if (clinicalState.hasMassiveHemorrhage == true ||
+            clinicalState.hasPenetratingTorsoTrauma == true ||
+            clinicalState.isConscious == false
+        ) {
+            appendLine("Активні критичні прапорці: кровотеча=${formatTriStateUk(clinicalState.hasMassiveHemorrhage)}, свідомість=${formatTriStateUk(clinicalState.isConscious)}, проникаюча травма тулуба=${formatTriStateUk(clinicalState.hasPenetratingTorsoTrauma)}.")
+        }
+
+        // (d) Top-2 retrieved Ukrainian RAG chunks
         if (ragContext.isNotEmpty()) {
             appendLine()
-            appendLine("Контекст із локальної бази протоколів TCCC:")
+            appendLine("Релевантні протоколи з локальної бази знань:")
             ragContext.take(2).forEach { doc ->
-                appendLine("[${doc.titleUk}]: ${doc.summaryUk} Протипоказання: ${doc.contraindicationsUk}")
+                appendLine("• ${doc.titleUk}: ${doc.summaryUk} Кроки: ${doc.stepsUk.joinToString(" ")} Важливо: ${doc.contraindicationsUk}")
             }
         }
+
+        // (c) Recent Conversation History (last 6 turns)
+        val recentHistory = conversationHistory.takeLast(MAX_HISTORY_TURNS)
+        if (recentHistory.isNotEmpty()) {
+            appendLine()
+            appendLine("Попередній діалог:")
+            recentHistory.forEach { turn ->
+                val speaker = if (turn.isUser) "Користувач" else "Dr. AI"
+                appendLine("$speaker: ${turn.textUk.take(MAX_TURN_CHARS)}")
+            }
+        }
+
         appendLine()
-        appendLine("Запит користувача: $queryUk")
-        append("Відповідь українською:")
+        appendLine("Поточне повідомлення користувача: $queryUk")
+        append("Відповідь Dr. AI українською:")
+    }
+
+    private fun ensureModelsDirectories() {
+        runCatching { context.getExternalFilesDir(MODELS_DIR_NAME)?.mkdirs() }
+        runCatching { File(context.filesDir, MODELS_DIR_NAME).mkdirs() }
     }
 
     private fun findValidModelFile(customPath: String?): File? {
         if (!customPath.isNullOrBlank()) {
-            val file = File(customPath)
-            if (file.exists() && file.isFile && file.length() > 1024L) {
-                return file
-            }
+            val explicitFile = File(customPath)
+            if (isValidWeightFile(explicitFile)) return explicitFile
         }
-        val modelsDir = File(context.filesDir, MODELS_DIR_NAME)
-        if (!modelsDir.exists() || !modelsDir.isDirectory) return null
-        return modelsDir.listFiles()
-            ?.firstOrNull { file ->
-                file.isFile &&
-                    file.length() > 1024L &&
-                    SUPPORTED_EXTENSIONS.any { ext -> file.name.endsWith(ext, ignoreCase = true) }
-            }
+
+        val searchDirs = listOfNotNull(
+            runCatching { context.getExternalFilesDir(MODELS_DIR_NAME) }.getOrNull(),
+            File(context.filesDir, MODELS_DIR_NAME)
+        )
+
+        for (dir in searchDirs) {
+            if (!dir.exists() || !dir.isDirectory) continue
+            val match = dir.listFiles()
+                ?.sortedByDescending { it.lastModified() }
+                ?.firstOrNull { isValidWeightFile(it) }
+            if (match != null) return match
+        }
+        return null
+    }
+
+    private fun isValidWeightFile(file: File): Boolean {
+        return file.exists() &&
+            file.isFile &&
+            file.length() > 1024L &&
+            SUPPORTED_EXTENSIONS.any { ext -> file.name.endsWith(ext, ignoreCase = true) }
     }
 
     private fun formatTriStateUk(value: Boolean?): String = when (value) {
@@ -320,6 +374,8 @@ class Tier3LocalLlmEngine(
 
     companion object {
         const val MODELS_DIR_NAME = "models"
+        private const val MAX_HISTORY_TURNS = 6
+        private const val MAX_TURN_CHARS = 380
         private val SUPPORTED_EXTENSIONS = listOf(".task", ".bin", ".litertlm")
     }
 }

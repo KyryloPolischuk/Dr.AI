@@ -7,8 +7,8 @@ import com.tacmed.ai.data.local.entity.ChatHistoryCodec
 import com.tacmed.ai.data.local.entity.MedicalProfileEntity
 import com.tacmed.ai.data.local.entity.SavedChatMessageDto
 import com.tacmed.ai.data.repository.TacMedRepository
-import com.tacmed.ai.domain.ai.ClarificationEngine
 import com.tacmed.ai.domain.ai.ClarifyingWidgetSpec
+import com.tacmed.ai.domain.ai.ConversationTurn
 import com.tacmed.ai.domain.ai.DispatchTier
 import com.tacmed.ai.domain.ai.HybridTriageDispatcher
 import com.tacmed.ai.domain.ai.InferenceBackendMode
@@ -78,8 +78,7 @@ class AssistantViewModel(
     private val repository: TacMedRepository,
     private val dispatcher: HybridTriageDispatcher,
     private val marchStateMachine: MarchStateMachine,
-    private val safetyGatekeeper: MedicationSafetyGatekeeper,
-    private val clarificationEngine: ClarificationEngine = ClarificationEngine()
+    private val safetyGatekeeper: MedicationSafetyGatekeeper
 ) : ViewModel() {
 
     private val messageIdCounter = AtomicLong(1L)
@@ -152,11 +151,20 @@ class AssistantViewModel(
         }
     }
 
-    fun sendQuery(rawQueryUk: String) {
+    fun sendQuery(
+        rawQueryUk: String,
+        forceLlmContextFollowUp: Boolean = false
+    ) {
         val queryUk = rawQueryUk.trim()
         if (queryUk.isEmpty()) return
 
         activeDispatchJob?.cancel()
+
+        val currentState = _uiState.value
+        val recentHistory = currentState.messages
+            .filter { !it.isStreaming && it.textUk.isNotBlank() }
+            .takeLast(6)
+            .map { ConversationTurn(isUser = it.isUser, textUk = it.textUk) }
 
         val userMsg = TriageChatMessage(
             id = messageIdCounter.getAndIncrement(),
@@ -172,9 +180,8 @@ class AssistantViewModel(
             isStreaming = true
         )
 
-        val currentState = _uiState.value
         val effectiveProfile = effectiveProfileFor(currentState)
-        val explicitMarchRequest = isExplicitMarchTriageQuery(queryUk)
+        val explicitMarchRequest = !forceLlmContextFollowUp && isExplicitMarchTriageQuery(queryUk)
         val explicitMedicationRequest = isExplicitMedicationQuery(queryUk)
 
         if (explicitMarchRequest) {
@@ -223,7 +230,9 @@ class AssistantViewModel(
             dispatcher.dispatch(
                 queryUk = queryUk,
                 currentClinicalState = currentState.clinicalState,
-                medicalProfile = effectiveProfile
+                medicalProfile = effectiveProfile,
+                conversationHistory = recentHistory,
+                forceLlmContextFollowUp = forceLlmContextFollowUp
             ).collect { update ->
                 _uiState.update { state ->
                     val newClinical = update.updatedClinicalState
@@ -283,86 +292,40 @@ class AssistantViewModel(
     }
 
     /**
-     * Handles user responses from interactive inline clarifying widgets (ChoiceQuiz or ScaleSlider),
-     * collapses the answered widget to a confirmed summary pill, and appends a tailored next-step plan.
+     * Universal handler for ANY clarifying widget interaction (choice button, slider, or custom text):
+     * collapses the widget into a confirmed pill, appends the answer to the dialogue, and dispatches
+     * the full recent conversation history (last 6 turns) to HybridTriageDispatcher -> Tier3LocalLlmEngine.
      */
     fun submitClarification(
         sourceMessageId: Long,
-        contextId: String,
         selectionUk: String,
-        numericValue: Float? = null
+        isSliderValue: Boolean = false
     ) {
         val cleanSelection = selectionUk.trim()
         if (cleanSelection.isEmpty()) return
 
+        val confirmedSummary = if (isSliderValue) {
+            "Підтверджено: $cleanSelection"
+        } else {
+            "Обрано: $cleanSelection"
+        }
+
         _uiState.update { current ->
-            val effectiveProfile = effectiveProfileFor(current)
-            val resolution = clarificationEngine.resolveSelection(
-                contextId = contextId,
-                selectionUk = cleanSelection,
-                numericValue = numericValue,
-                profile = effectiveProfile
-            )
-
-            var updatedClinical = current.clinicalState
-            if (resolution.updatedPainScore != null) {
-                updatedClinical = marchStateMachine.reduce(
-                    updatedClinical,
-                    MarchEvent.UpdatePainScore(resolution.updatedPainScore)
-                )
-            }
-            if (resolution.activateMarchTriage) {
-                updatedClinical = syncStateForContextMode(
-                    state = marchStateMachine.reduce(updatedClinical, MarchEvent.Reset),
-                    mode = current.patientContextMode,
-                    profile = current.activeProfile
-                )
-            }
-
-            val sanitized = safetyGatekeeper.enforceSafetyOnResponse(resolution.responseUk, updatedClinical)
-            val confirmedSummary = if (numericValue != null) {
-                "Підтверджено: $cleanSelection"
-            } else {
-                "Обрано: $cleanSelection"
-            }
-
-            val markedHistory = current.messages.map { msg ->
-                if (msg.id == sourceMessageId) {
-                    msg.copy(clarifyingAnswerSummaryUk = confirmedSummary)
-                } else {
-                    msg
-                }
-            }
-
-            val userClarificationBubble = TriageChatMessage(
-                id = messageIdCounter.getAndIncrement(),
-                isUser = true,
-                textUk = cleanSelection
-            )
-
-            val followUpCard = TriageChatMessage(
-                id = messageIdCounter.getAndIncrement(),
-                isUser = false,
-                textUk = sanitized.safeTextUk,
-                sourceQueryUk = cleanSelection,
-                protocolTitleUk = "Уточнений план дій",
-                isStreaming = false,
-                wasSafetyOverridden = sanitized.wasOverridden,
-                showMarchAssessment = resolution.activateMarchTriage,
-                showMedicationSafety = resolution.showMedicationSafety || sanitized.wasOverridden,
-                showPainSlider = false,
-                clarifyingWidget = resolution.followUpWidget,
-                showSaveCardAction = true
-            )
-
             current.copy(
-                messages = markedHistory + userClarificationBubble + followUpCard,
-                clinicalState = updatedClinical,
-                stagePrompt = marchStateMachine.describeCurrentStage(updatedClinical),
-                gatekeeperVerdict = safetyGatekeeper.evaluateProtocol(updatedClinical),
-                conciseSafetyGuidanceUk = safetyGatekeeper.buildConciseGuidanceUk(updatedClinical)
+                messages = current.messages.map { msg ->
+                    if (msg.id == sourceMessageId) {
+                        msg.copy(clarifyingAnswerSummaryUk = confirmedSummary)
+                    } else {
+                        msg
+                    }
+                }
             )
         }
+
+        sendQuery(
+            rawQueryUk = cleanSelection,
+            forceLlmContextFollowUp = true
+        )
     }
 
     fun onMarchEvent(event: MarchEvent) {

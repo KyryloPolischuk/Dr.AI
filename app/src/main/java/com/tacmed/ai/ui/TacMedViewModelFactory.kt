@@ -20,8 +20,7 @@ class TacMedViewModelFactory(
             repository = container.repository,
             dispatcher = container.hybridTriageDispatcher,
             marchStateMachine = container.marchStateMachine,
-            safetyGatekeeper = container.medicationSafetyGatekeeper,
-            clarificationEngine = container.clarificationEngine
+            safetyGatekeeper = container.medicationSafetyGatekeeper
         ) as T
 
         modelClass.isAssignableFrom(ProfileViewModel::class.java) -> ProfileViewModel(

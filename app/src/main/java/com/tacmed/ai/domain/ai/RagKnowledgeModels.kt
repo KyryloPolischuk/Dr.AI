@@ -7,11 +7,21 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /**
- * Structured Ukrainian TCCC / emergency first-aid protocol entry stored offline in assets/rag.
+ * Distinguishes combat/life-threatening trauma protocols (which warrant M.A.R.C.H.)
+ * from everyday/general urgent medical conditions (e.g., vomiting, fever, headache, allergy).
+ */
+enum class ProtocolCategory {
+    COMBAT_TRAUMA,
+    GENERAL_URGENT
+}
+
+/**
+ * Structured Ukrainian TCCC / emergency & urgent first-aid protocol entry stored offline in assets/rag.
  */
 @Serializable
 data class RagProtocolDocument(
     val id: String,
+    val category: String = "COMBAT_TRAUMA",
     val marchStage: String,
     val titleUk: String,
     val keywordsUk: List<String>,
@@ -20,6 +30,11 @@ data class RagProtocolDocument(
     val contraindicationsUk: String,
     val recommendedWidget: String = "NONE"
 ) {
+    fun resolvedCategory(): ProtocolCategory =
+        runCatching { ProtocolCategory.valueOf(category) }.getOrDefault(ProtocolCategory.COMBAT_TRAUMA)
+
+    fun isTraumaProtocol(): Boolean = resolvedCategory() == ProtocolCategory.COMBAT_TRAUMA
+
     fun resolvedMarchStage(): MarchStage =
         runCatching { MarchStage.valueOf(marchStage) }.getOrDefault(MarchStage.CIRCULATION)
 
@@ -27,25 +42,26 @@ data class RagProtocolDocument(
         runCatching { RecommendedWidget.valueOf(recommendedWidget) }.getOrDefault(RecommendedWidget.NONE)
 
     /**
-     * Renders a concise, structured Ukrainian clinical protocol response.
+     * Renders a clean, calm, natural Ukrainian clinical response without technical jargon.
      */
     fun formatUkrainianProtocol(): String = buildString {
-        append("📋 ")
         append(titleUk)
         append("\n\n")
         append(summaryUk)
-        append("\n\nАлгоритм дій:\n")
+        append("\n\nЩо робити зараз:\n")
         stepsUk.forEach { step ->
             append(step)
             append("\n")
         }
-        append("\n⚠️ Протипоказання та застереження:\n")
-        append(contraindicationsUk)
+        if (contraindicationsUk.isNotBlank()) {
+            append("\nВажливо: ")
+            append(contraindicationsUk)
+        }
     }.trim()
 }
 
 /**
- * Offline loader for the Ukrainian TCCC RAG knowledge base.
+ * Offline loader for the Ukrainian medical RAG knowledge base.
  */
 object RagKnowledgeLoader {
     private const val ASSET_PATH = "rag/tccc_knowledge_uk.json"

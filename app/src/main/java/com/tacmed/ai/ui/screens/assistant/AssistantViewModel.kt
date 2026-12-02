@@ -7,6 +7,8 @@ import com.tacmed.ai.data.local.entity.ChatHistoryCodec
 import com.tacmed.ai.data.local.entity.MedicalProfileEntity
 import com.tacmed.ai.data.local.entity.SavedChatMessageDto
 import com.tacmed.ai.data.repository.TacMedRepository
+import com.tacmed.ai.domain.ai.ClarificationEngine
+import com.tacmed.ai.domain.ai.ClarifyingWidgetSpec
 import com.tacmed.ai.domain.ai.DispatchTier
 import com.tacmed.ai.domain.ai.HybridTriageDispatcher
 import com.tacmed.ai.domain.ai.InferenceBackendMode
@@ -28,6 +30,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicLong
 
+/**
+ * Controls whether Dr. AI applies the user's local Room medical passport ("Мій профіль")
+ * or treats the casualty as a separate person ("Інша особа") without leaking personal data.
+ */
+enum class PatientContextMode(val labelUk: String) {
+    OTHER_PERSON("Інша особа"),
+    MY_PROFILE("Мій профіль")
+}
+
 data class TriageChatMessage(
     val id: Long,
     val isUser: Boolean,
@@ -43,16 +54,21 @@ data class TriageChatMessage(
     val showTourniquetWidget: Boolean = false,
     val showCprWidget: Boolean = false,
     val showMarchAssessment: Boolean = false,
-    val showPainAndMedicationWidget: Boolean = false,
+    val showMedicationSafety: Boolean = false,
+    val showPainSlider: Boolean = false,
+    val clarifyingWidget: ClarifyingWidgetSpec? = null,
+    val clarifyingAnswerSummaryUk: String? = null,
     val showSaveCardAction: Boolean = false,
     val isCasualtyCardSaved: Boolean = false
 )
 
 data class AssistantUiState(
+    val patientContextMode: PatientContextMode = PatientContextMode.OTHER_PERSON,
     val messages: List<TriageChatMessage> = emptyList(),
     val clinicalState: CasualtyClinicalState = CasualtyClinicalState(),
     val stagePrompt: MarchStagePrompt,
     val gatekeeperVerdict: GatekeeperProtocolVerdict,
+    val conciseSafetyGuidanceUk: String,
     val activeProfile: MedicalProfileEntity? = null,
     val casualtyCards: List<CasualtyCardEntity> = emptyList(),
     val isStreaming: Boolean = false
@@ -62,7 +78,8 @@ class AssistantViewModel(
     private val repository: TacMedRepository,
     private val dispatcher: HybridTriageDispatcher,
     private val marchStateMachine: MarchStateMachine,
-    private val safetyGatekeeper: MedicationSafetyGatekeeper
+    private val safetyGatekeeper: MedicationSafetyGatekeeper,
+    private val clarificationEngine: ClarificationEngine = ClarificationEngine()
 ) : ViewModel() {
 
     private val messageIdCounter = AtomicLong(1L)
@@ -72,10 +89,12 @@ class AssistantViewModel(
 
     private val _uiState = MutableStateFlow(
         AssistantUiState(
+            patientContextMode = PatientContextMode.OTHER_PERSON,
             messages = emptyList(),
             clinicalState = initialClinicalState,
             stagePrompt = marchStateMachine.describeCurrentStage(initialClinicalState),
-            gatekeeperVerdict = safetyGatekeeper.evaluateProtocol(initialClinicalState)
+            gatekeeperVerdict = safetyGatekeeper.evaluateProtocol(initialClinicalState),
+            conciseSafetyGuidanceUk = safetyGatekeeper.buildConciseGuidanceUk(initialClinicalState)
         )
     )
     val uiState: StateFlow<AssistantUiState> = _uiState.asStateFlow()
@@ -88,18 +107,17 @@ class AssistantViewModel(
             repository.observeProfile().collect { profile ->
                 if (profile != null) {
                     _uiState.update { current ->
-                        val synced = marchStateMachine.reduce(
-                            current.clinicalState,
-                            MarchEvent.SyncPatientProfile(
-                                allergies = profile.allergyList(),
-                                diagnoses = profile.diagnosisList()
-                            )
+                        val synced = syncStateForContextMode(
+                            state = current.clinicalState,
+                            mode = current.patientContextMode,
+                            profile = profile
                         )
                         current.copy(
                             activeProfile = profile,
                             clinicalState = synced,
                             stagePrompt = marchStateMachine.describeCurrentStage(synced),
-                            gatekeeperVerdict = safetyGatekeeper.evaluateProtocol(synced)
+                            gatekeeperVerdict = safetyGatekeeper.evaluateProtocol(synced),
+                            conciseSafetyGuidanceUk = safetyGatekeeper.buildConciseGuidanceUk(synced)
                         )
                     }
                 }
@@ -109,6 +127,28 @@ class AssistantViewModel(
             repository.observeCasualtyCards().collect { cards ->
                 _uiState.update { it.copy(casualtyCards = cards) }
             }
+        }
+    }
+
+    /**
+     * Switches active patient context between "Інша особа" (default, isolated from personal profile)
+     * and "Мій профіль" (uses personal allergies & diagnoses when clinically relevant).
+     */
+    fun selectPatientContext(mode: PatientContextMode) {
+        _uiState.update { current ->
+            if (current.patientContextMode == mode) return@update current
+            val synced = syncStateForContextMode(
+                state = current.clinicalState,
+                mode = mode,
+                profile = current.activeProfile
+            )
+            current.copy(
+                patientContextMode = mode,
+                clinicalState = synced,
+                stagePrompt = marchStateMachine.describeCurrentStage(synced),
+                gatekeeperVerdict = safetyGatekeeper.evaluateProtocol(synced),
+                conciseSafetyGuidanceUk = safetyGatekeeper.buildConciseGuidanceUk(synced)
+            )
         }
     }
 
@@ -127,31 +167,36 @@ class AssistantViewModel(
         val placeholderMsg = TriageChatMessage(
             id = assistantMsgId,
             isUser = false,
-            textUk = "Аналізую симптоми…",
+            textUk = "Оцінюю симптоми…",
             sourceQueryUk = queryUk,
             isStreaming = true
         )
 
         val currentState = _uiState.value
+        val effectiveProfile = effectiveProfileFor(currentState)
         val explicitMarchRequest = isExplicitMarchTriageQuery(queryUk)
-        val explicitPainOrMedsRequest = isPainOrMedicationQuery(queryUk)
+        val explicitMedicationRequest = isExplicitMedicationQuery(queryUk)
 
-        // If user explicitly requests interactive M.A.R.C.H. triage, start a clean inline FSM card immediately
         if (explicitMarchRequest) {
-            val resetState = marchStateMachine.reduce(currentState.clinicalState, MarchEvent.Reset)
+            val resetState = syncStateForContextMode(
+                state = marchStateMachine.reduce(currentState.clinicalState, MarchEvent.Reset),
+                mode = currentState.patientContextMode,
+                profile = currentState.activeProfile
+            )
             val prompt = marchStateMachine.describeCurrentStage(resetState)
             val verdict = safetyGatekeeper.evaluateProtocol(resetState)
             val marchCard = TriageChatMessage(
                 id = assistantMsgId,
                 isUser = false,
-                textUk = "Запущено покроковий протокол M.A.R.C.H. Відповідайте «Так» або «Ні» нижче — шлюз безпеки ліків та картка DD Form 1380 оновлюються автоматично.",
+                textUk = "Починаємо покрокову оцінку травми за протоколом M.A.R.C.H. Відповідайте «Так» або «Ні» нижче.",
                 sourceQueryUk = queryUk,
                 tier = DispatchTier.TIER_1_REFLEX,
-                latencyMs = 0.4,
+                latencyMs = 0.3,
                 protocolTitleUk = "Протокол M.A.R.C.H.",
                 isStreaming = false,
                 showMarchAssessment = true,
-                showPainAndMedicationWidget = false,
+                showMedicationSafety = false,
+                showPainSlider = false,
                 showSaveCardAction = true
             )
             _uiState.update {
@@ -160,6 +205,7 @@ class AssistantViewModel(
                     clinicalState = resetState,
                     stagePrompt = prompt,
                     gatekeeperVerdict = verdict,
+                    conciseSafetyGuidanceUk = safetyGatekeeper.buildConciseGuidanceUk(resetState),
                     isStreaming = false
                 )
             }
@@ -177,7 +223,7 @@ class AssistantViewModel(
             dispatcher.dispatch(
                 queryUk = queryUk,
                 currentClinicalState = currentState.clinicalState,
-                medicalProfile = currentState.activeProfile
+                medicalProfile = effectiveProfile
             ).collect { update ->
                 _uiState.update { state ->
                     val newClinical = update.updatedClinicalState
@@ -185,14 +231,18 @@ class AssistantViewModel(
                         update.triggeredClinicalEvent == ClinicalTrigger.MASSIVE_HEMORRHAGE
                     val showCpr = update.recommendedWidget == RecommendedWidget.CPR_METRONOME ||
                         update.triggeredClinicalEvent == ClinicalTrigger.NO_BREATHING_OR_PULSE
-                    val showPainAndMeds = update.recommendedWidget == RecommendedWidget.PAIN_SLIDER ||
-                        explicitPainOrMedsRequest ||
-                        update.wasSafetyOverridden ||
-                        newClinical.currentStage == MarchStage.PAIN_AND_MEDICATION ||
-                        newClinical.currentStage == MarchStage.EVACUATION_CARD
+
+                    // Launch M.A.R.C.H. ONLY for trauma / bleeding / airway / breathing / shock — NEVER for everyday symptoms
                     val showMarch = update.triggeredClinicalEvent != null ||
-                        explicitPainOrMedsRequest ||
-                        update.recommendedWidget == RecommendedWidget.PAIN_SLIDER
+                        (update.isTraumaContext && update.matchedProtocolId in TRAUMA_MARCH_PROTOCOL_IDS)
+
+                    // Contextual Medication Safety Gatekeeper UI: ONLY when meds asked, M.A.R.C.H. pain stage, or override fired
+                    val showMedSafety = explicitMedicationRequest ||
+                        update.wasSafetyOverridden ||
+                        newClinical.currentStage == MarchStage.PAIN_AND_MEDICATION
+
+                    val showPainSlider = (update.recommendedWidget == RecommendedWidget.PAIN_SLIDER && update.isTraumaContext) ||
+                        newClinical.currentStage == MarchStage.PAIN_AND_MEDICATION
 
                     val updatedMessages = state.messages.map { msg ->
                         if (msg.id == assistantMsgId) {
@@ -209,7 +259,9 @@ class AssistantViewModel(
                                 showTourniquetWidget = showTourniquet,
                                 showCprWidget = showCpr,
                                 showMarchAssessment = showMarch,
-                                showPainAndMedicationWidget = showPainAndMeds,
+                                showMedicationSafety = showMedSafety,
+                                showPainSlider = showPainSlider,
+                                clarifyingWidget = if (update.isStreamingComplete) update.clarifyingWidget else null,
                                 showSaveCardAction = update.isStreamingComplete
                             )
                         } else {
@@ -222,10 +274,94 @@ class AssistantViewModel(
                         clinicalState = newClinical,
                         stagePrompt = marchStateMachine.describeCurrentStage(newClinical),
                         gatekeeperVerdict = safetyGatekeeper.evaluateProtocol(newClinical),
+                        conciseSafetyGuidanceUk = safetyGatekeeper.buildConciseGuidanceUk(newClinical),
                         isStreaming = !update.isStreamingComplete
                     )
                 }
             }
+        }
+    }
+
+    /**
+     * Handles user responses from interactive inline clarifying widgets (ChoiceQuiz or ScaleSlider),
+     * collapses the answered widget to a confirmed summary pill, and appends a tailored next-step plan.
+     */
+    fun submitClarification(
+        sourceMessageId: Long,
+        contextId: String,
+        selectionUk: String,
+        numericValue: Float? = null
+    ) {
+        val cleanSelection = selectionUk.trim()
+        if (cleanSelection.isEmpty()) return
+
+        _uiState.update { current ->
+            val effectiveProfile = effectiveProfileFor(current)
+            val resolution = clarificationEngine.resolveSelection(
+                contextId = contextId,
+                selectionUk = cleanSelection,
+                numericValue = numericValue,
+                profile = effectiveProfile
+            )
+
+            var updatedClinical = current.clinicalState
+            if (resolution.updatedPainScore != null) {
+                updatedClinical = marchStateMachine.reduce(
+                    updatedClinical,
+                    MarchEvent.UpdatePainScore(resolution.updatedPainScore)
+                )
+            }
+            if (resolution.activateMarchTriage) {
+                updatedClinical = syncStateForContextMode(
+                    state = marchStateMachine.reduce(updatedClinical, MarchEvent.Reset),
+                    mode = current.patientContextMode,
+                    profile = current.activeProfile
+                )
+            }
+
+            val sanitized = safetyGatekeeper.enforceSafetyOnResponse(resolution.responseUk, updatedClinical)
+            val confirmedSummary = if (numericValue != null) {
+                "Підтверджено: $cleanSelection"
+            } else {
+                "Обрано: $cleanSelection"
+            }
+
+            val markedHistory = current.messages.map { msg ->
+                if (msg.id == sourceMessageId) {
+                    msg.copy(clarifyingAnswerSummaryUk = confirmedSummary)
+                } else {
+                    msg
+                }
+            }
+
+            val userClarificationBubble = TriageChatMessage(
+                id = messageIdCounter.getAndIncrement(),
+                isUser = true,
+                textUk = cleanSelection
+            )
+
+            val followUpCard = TriageChatMessage(
+                id = messageIdCounter.getAndIncrement(),
+                isUser = false,
+                textUk = sanitized.safeTextUk,
+                sourceQueryUk = cleanSelection,
+                protocolTitleUk = "Уточнений план дій",
+                isStreaming = false,
+                wasSafetyOverridden = sanitized.wasOverridden,
+                showMarchAssessment = resolution.activateMarchTriage,
+                showMedicationSafety = resolution.showMedicationSafety || sanitized.wasOverridden,
+                showPainSlider = false,
+                clarifyingWidget = resolution.followUpWidget,
+                showSaveCardAction = true
+            )
+
+            current.copy(
+                messages = markedHistory + userClarificationBubble + followUpCard,
+                clinicalState = updatedClinical,
+                stagePrompt = marchStateMachine.describeCurrentStage(updatedClinical),
+                gatekeeperVerdict = safetyGatekeeper.evaluateProtocol(updatedClinical),
+                conciseSafetyGuidanceUk = safetyGatekeeper.buildConciseGuidanceUk(updatedClinical)
+            )
         }
     }
 
@@ -235,7 +371,6 @@ class AssistantViewModel(
             val nextPrompt = marchStateMachine.describeCurrentStage(next)
             val nextVerdict = safetyGatekeeper.evaluateProtocol(next)
 
-            // Dynamically reveal (or reset on new triage) inline widgets on the active AI card
             val startedFreshTriage = event is MarchEvent.Reset ||
                 (current.clinicalState.currentStage == MarchStage.EVACUATION_CARD &&
                     event is MarchEvent.AnswerBinary && event.answerYes)
@@ -248,19 +383,20 @@ class AssistantViewModel(
                             msg.copy(
                                 showTourniquetWidget = false,
                                 showCprWidget = false,
-                                showPainAndMedicationWidget = false,
+                                showMedicationSafety = false,
+                                showPainSlider = false,
                                 isCasualtyCardSaved = false
                             )
                         } else {
+                            val reachedPainStage = next.currentStage == MarchStage.PAIN_AND_MEDICATION
                             msg.copy(
                                 showTourniquetWidget = msg.showTourniquetWidget ||
                                     (nextPrompt.recommendedWidget == RecommendedWidget.TOURNIQUET_TIMER &&
                                         next.hasMassiveHemorrhage == true),
                                 showCprWidget = msg.showCprWidget ||
                                     nextPrompt.recommendedWidget == RecommendedWidget.CPR_METRONOME,
-                                showPainAndMedicationWidget = msg.showPainAndMedicationWidget ||
-                                    next.currentStage == MarchStage.PAIN_AND_MEDICATION ||
-                                    next.currentStage == MarchStage.EVACUATION_CARD
+                                showMedicationSafety = msg.showMedicationSafety || reachedPainStage,
+                                showPainSlider = msg.showPainSlider || reachedPainStage
                             )
                         }
                     } else {
@@ -275,7 +411,8 @@ class AssistantViewModel(
                 messages = updatedMessages,
                 clinicalState = next,
                 stagePrompt = nextPrompt,
-                gatekeeperVerdict = nextVerdict
+                gatekeeperVerdict = nextVerdict,
+                conciseSafetyGuidanceUk = safetyGatekeeper.buildConciseGuidanceUk(next)
             )
         }
     }
@@ -294,7 +431,10 @@ class AssistantViewModel(
         onMarchEvent(MarchEvent.RecordCprCycles(cycles))
     }
 
-    fun saveCasualtyCardForMessage(messageId: Long) {
+    fun saveCasualtyCardForMessage(
+        messageId: Long,
+        customCasualtyName: String? = null
+    ) {
         viewModelScope.launch {
             val current = _uiState.value
             val targetMessage = current.messages.firstOrNull { it.id == messageId }
@@ -306,11 +446,11 @@ class AssistantViewModel(
                 if (verdict.cwmpMeloxicam.decision == MedicationDecision.PERMITTED) {
                     add("Мелоксикам 15 мг (CWMP)")
                 }
-            }.joinToString(", ").ifBlank { "Пероральні препарати заблоковано Gatekeeper" }
+            }.joinToString(", ").ifBlank { "Не призначались / потребує оцінки" }
 
             val mechanismSummary = targetMessage?.protocolTitleUk?.takeIf { it.isNotBlank() }
                 ?: targetMessage?.sourceQueryUk?.takeIf { it.isNotBlank() }
-                ?: "Екстрений тріаж Dr. AI"
+                ?: "Консультація Dr. AI"
 
             val combinedNotes = buildList {
                 targetMessage?.sourceQueryUk?.takeIf { it.isNotBlank() }?.let { add("Симптоми: $it") }
@@ -332,13 +472,22 @@ class AssistantViewModel(
                         showTourniquetWidget = msg.showTourniquetWidget,
                         showCprWidget = msg.showCprWidget,
                         showMarchAssessment = msg.showMarchAssessment,
-                        showPainAndMedicationWidget = msg.showPainAndMedicationWidget
+                        showPainAndMedicationWidget = msg.showMedicationSafety
                     )
                 }
             )
 
+            // Strictly isolate personal profile name when in "Інша особа" mode
+            val resolvedName = when (current.patientContextMode) {
+                PatientContextMode.MY_PROFILE -> current.activeProfile?.fullName ?: "Мій профіль"
+                PatientContextMode.OTHER_PERSON -> customCasualtyName
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: "Невідомий поранений"
+            }
+
             val card = current.clinicalState.toCasualtyCardEntity(
-                casualtyName = current.activeProfile?.fullName ?: "Поранений (неідентифікований)",
+                casualtyName = resolvedName,
                 mechanismOfInjury = mechanismSummary,
                 medicationsAdministered = permittedMeds,
                 notes = combinedNotes,
@@ -380,13 +529,13 @@ class AssistantViewModel(
                     showTourniquetWidget = dto.showTourniquetWidget,
                     showCprWidget = dto.showCprWidget,
                     showMarchAssessment = dto.showMarchAssessment,
-                    showPainAndMedicationWidget = dto.showPainAndMedicationWidget,
+                    showMedicationSafety = dto.showPainAndMedicationWidget,
+                    showPainSlider = dto.showPainAndMedicationWidget,
                     showSaveCardAction = isLastAssistant,
                     isCasualtyCardSaved = isLastAssistant
                 )
             }
         } else {
-            // Fallback for any saved card created before chat history persistence
             listOf(
                 TriageChatMessage(
                     id = messageIdCounter.getAndIncrement(),
@@ -415,7 +564,8 @@ class AssistantViewModel(
             )
         }
 
-        val currentProfile = _uiState.value.activeProfile
+        val currentMode = _uiState.value.patientContextMode
+        val effectiveProfile = effectiveProfileFor(_uiState.value)
         val restoredClinical = CasualtyClinicalState(
             hasMassiveHemorrhage = card.activeHemorrhage,
             isBleedingControlled = card.tourniquetApplied || !card.activeHemorrhage,
@@ -427,8 +577,16 @@ class AssistantViewModel(
             chestSealApplied = card.chestSealApplied,
             painScore = card.painScore,
             cprCyclesCompleted = card.cprCyclesCompleted,
-            patientAllergies = currentProfile?.allergyList().orEmpty(),
-            patientDiagnoses = currentProfile?.diagnosisList().orEmpty()
+            patientAllergies = if (currentMode == PatientContextMode.MY_PROFILE) {
+                effectiveProfile?.allergyList().orEmpty()
+            } else {
+                emptyList()
+            },
+            patientDiagnoses = if (currentMode == PatientContextMode.MY_PROFILE) {
+                effectiveProfile?.diagnosisList().orEmpty()
+            } else {
+                emptyList()
+            }
         )
 
         _uiState.update { state ->
@@ -437,6 +595,7 @@ class AssistantViewModel(
                 clinicalState = restoredClinical,
                 stagePrompt = marchStateMachine.describeCurrentStage(restoredClinical),
                 gatekeeperVerdict = safetyGatekeeper.evaluateProtocol(restoredClinical),
+                conciseSafetyGuidanceUk = safetyGatekeeper.buildConciseGuidanceUk(restoredClinical),
                 isStreaming = false
             )
         }
@@ -451,32 +610,73 @@ class AssistantViewModel(
     fun resetConversation() {
         activeDispatchJob?.cancel()
         _uiState.update { current ->
-            val resetState = marchStateMachine.reduce(current.clinicalState, MarchEvent.Reset)
+            val resetState = syncStateForContextMode(
+                state = marchStateMachine.reduce(current.clinicalState, MarchEvent.Reset)
+                    .copy(activeFeedbackUk = null),
+                mode = current.patientContextMode,
+                profile = current.activeProfile
+            )
             current.copy(
                 messages = emptyList(),
                 clinicalState = resetState,
                 stagePrompt = marchStateMachine.describeCurrentStage(resetState),
                 gatekeeperVerdict = safetyGatekeeper.evaluateProtocol(resetState),
+                conciseSafetyGuidanceUk = safetyGatekeeper.buildConciseGuidanceUk(resetState),
                 isStreaming = false
             )
         }
     }
 
-    private fun isExplicitMarchTriageQuery(queryUk: String): Boolean {
-        return MARCH_QUERY_REGEX.containsMatchIn(queryUk)
+    private fun effectiveProfileFor(state: AssistantUiState): MedicalProfileEntity? =
+        if (state.patientContextMode == PatientContextMode.MY_PROFILE) state.activeProfile else null
+
+    private fun syncStateForContextMode(
+        state: CasualtyClinicalState,
+        mode: PatientContextMode,
+        profile: MedicalProfileEntity?
+    ): CasualtyClinicalState {
+        return if (mode == PatientContextMode.MY_PROFILE && profile != null) {
+            marchStateMachine.reduce(
+                state,
+                MarchEvent.SyncPatientProfile(
+                    allergies = profile.allergyList(),
+                    diagnoses = profile.diagnosisList()
+                )
+            )
+        } else {
+            marchStateMachine.reduce(
+                state,
+                MarchEvent.SyncPatientProfile(
+                    allergies = emptyList(),
+                    diagnoses = emptyList()
+                )
+            )
+        }
     }
 
-    private fun isPainOrMedicationQuery(queryUk: String): Boolean {
-        return PAIN_MED_QUERY_REGEX.containsMatchIn(queryUk)
-    }
+    private fun isExplicitMarchTriageQuery(queryUk: String): Boolean =
+        MARCH_QUERY_REGEX.containsMatchIn(queryUk)
+
+    internal fun isExplicitMedicationQuery(queryUk: String): Boolean =
+        EXPLICIT_MEDICATION_REGEX.containsMatchIn(queryUk)
 
     companion object {
-        private val MARCH_QUERY_REGEX = Regex(
-            pattern = "(?iu)(протокол\\s+m\\.?a\\.?r\\.?c\\.?h|оцінк\\p{L}*\\s+m\\.?a\\.?r\\.?c\\.?h|покроков\\p{L}*\\s+тріаж|почати\\s+m\\.?a\\.?r\\.?c\\.?h)",
+        private val TRAUMA_MARCH_PROTOCOL_IDS = setOf(
+            "tccc_massive_hemorrhage_tourniquet",
+            "tccc_junctional_wound_packing",
+            "tccc_airway_management",
+            "tccc_pneumothorax_chest_seal",
+            "tccc_cpr_cardiac_arrest",
+            "tccc_hemorrhagic_shock"
         )
 
-        private val PAIN_MED_QUERY_REGEX = Regex(
-            pattern = "(?iu)(біль|болить|знебол\\p{L}*|ліки|препарат\\p{L}*|парацетамол|мелоксикам|ібупрофен|аспірин|нпзз|cwmp|ifak|пілпак)",
+        private val MARCH_QUERY_REGEX = Regex(
+            pattern = "(?iu)(протокол\\s+m\\.?a\\.?r\\.?c\\.?h|оцінк\\p{L}*\\s+m\\.?a\\.?r\\.?c\\.?h|покроков\\p{L}*\\s+тріаж|почати\\s+m\\.?a\\.?r\\.?c\\.?h)"
+        )
+
+        // Strict medication keywords so non-medication queries never dump the medication safety card
+        private val EXPLICIT_MEDICATION_REGEX = Regex(
+            pattern = "(?iu)(які\\s+ліки|знебол\\p{L}*|ліки|препарат\\p{L}*|таблетк\\p{L}*|випити\\s+від\\s+болю|парацетамол\\p{L}*|мелоксикам\\p{L}*|ібупрофен\\p{L}*|аспірин\\p{L}*|нпзз|cwmp|ifak|пілпак)"
         )
     }
 }

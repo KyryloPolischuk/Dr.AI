@@ -13,8 +13,10 @@
     <string name="assistant_input_placeholder">Що вас турбує?</string>
     <string name="assistant_send_cd">Надіслати запит</string>
     <string name="assistant_voice_input_cd">Голосове введення</string>
-    <string name="assistant_voice_prompt">Опишіть симптоми голосом…</string>
+    <string name="assistant_voice_prompt">Опишіть симптоми…</string>
     <string name="assistant_voice_unavailable">Голосове введення недоступне на цьому пристрої</string>
+    <string name="assistant_voice_cancelled">Голосове введення скасовано або мовлення не розпізнано</string>
+    <string name="assistant_mic_permission_denied">Надайте дозвіл на мікрофон для голосового введення</string>
     <string name="assistant_new_chat_cd">Новий запит</string>
 
     <!-- Saved Cards Screen (DD Form 1380) -->

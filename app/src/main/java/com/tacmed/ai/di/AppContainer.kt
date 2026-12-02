@@ -4,6 +4,7 @@ import android.content.Context
 import com.tacmed.ai.data.local.TacMedDatabase
 import com.tacmed.ai.data.preferences.UserPreferencesRepository
 import com.tacmed.ai.data.repository.TacMedRepository
+import com.tacmed.ai.domain.ai.ClarificationEngine
 import com.tacmed.ai.domain.ai.HybridTriageDispatcher
 import com.tacmed.ai.domain.ai.RagKnowledgeLoader
 import com.tacmed.ai.domain.ai.RagProtocolDocument
@@ -68,13 +69,18 @@ class AppContainer(context: Context) {
         )
     }
 
+    val clarificationEngine: ClarificationEngine by lazy {
+        ClarificationEngine()
+    }
+
     val hybridTriageDispatcher: HybridTriageDispatcher by lazy {
         HybridTriageDispatcher(
             tier1Matcher = tier1ReflexMatcher,
             tier2Classifier = tier2VectorClassifier,
             tier3LlmRuntime = tier3LocalLlmEngine,
             marchStateMachine = marchStateMachine,
-            safetyGatekeeper = medicationSafetyGatekeeper
+            safetyGatekeeper = medicationSafetyGatekeeper,
+            clarificationEngine = clarificationEngine
         )
     }
 

@@ -33,18 +33,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tacmed.ai.domain.safety.CasualtyClinicalState
-import com.tacmed.ai.domain.safety.GatekeeperProtocolVerdict
 import com.tacmed.ai.domain.safety.MarchEvent
 import com.tacmed.ai.domain.safety.MarchStage
 import com.tacmed.ai.domain.safety.MarchStagePrompt
-import com.tacmed.ai.domain.safety.MedicationDecision
-import com.tacmed.ai.domain.safety.MedicationEvaluation
 import com.tacmed.ai.ui.components.InlineWidgetSurface
 import com.tacmed.ai.ui.components.TacticalStatusPill
 import com.tacmed.ai.ui.theme.LocalTacticalColors
@@ -251,14 +247,16 @@ fun InlineMarchTriageWidget(
 }
 
 /**
- * Dynamic inline 1–10 Pain Slider + live MedicationSafetyGatekeeper verdict card
- * embedded inside Dr. AI response cards when pain or medication evaluation is active.
+ * Contextual, concise Medication Safety Gatekeeper card rendered ONLY when the user asks about
+ * medications, reaches the M.A.R.C.H. pain step, or an unsafe drug mention was intercepted.
  */
 @Composable
 fun InlinePainAndMedicationWidget(
     painScore: Int,
-    verdict: GatekeeperProtocolVerdict,
-    onPainScoreChanged: (Int) -> Unit,
+    conciseGuidanceUk: String,
+    hasHardBlock: Boolean,
+    showPainSlider: Boolean = true,
+    onPainScoreChanged: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tactical = LocalTacticalColors.current
@@ -269,129 +267,81 @@ fun InlinePainAndMedicationWidget(
         in 7..8 -> "Сильний" to tactical.warningOrange
         else -> "Нестерпний" to tactical.dangerCrimson
     }
+    val safetyAccent = if (hasHardBlock) tactical.dangerCrimson else tactical.safeGreen
+    val safetyBg = if (hasHardBlock) tactical.dangerCrimsonContainer else tactical.safeGreenContainer
 
     InlineWidgetSurface(
         modifier = modifier,
-        accentBorderColor = if (verdict.hasHardBlock) {
-            tactical.dangerCrimson.copy(alpha = 0.65f)
-        } else {
-            tactical.safeGreen.copy(alpha = 0.65f)
-        }
+        accentBorderColor = safetyAccent.copy(alpha = 0.65f)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Шкала болю (1–10)",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            TacticalStatusPill(
-                text = "$clampedPain / 10 • $painLabelUk",
-                containerColor = painColor.copy(alpha = 0.18f),
-                contentColor = painColor
-            )
-        }
-
-        Slider(
-            value = clampedPain.toFloat(),
-            onValueChange = { onPainScoreChanged(it.roundToInt().coerceIn(1, 10)) },
-            valueRange = 1f..10f,
-            steps = 8,
-            colors = SliderDefaults.colors(
-                thumbColor = painColor,
-                activeTrackColor = painColor,
-                inactiveTrackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-            )
-        )
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = Icons.Rounded.VerifiedUser,
-                contentDescription = null,
-                tint = if (verdict.hasHardBlock) tactical.dangerCrimson else tactical.safeGreen,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = "Шлюз безпеки ліків (CWMP / IFAK)",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        CompactMedicationRow(evaluation = verdict.nonSelectiveNsaids)
-        Spacer(modifier = Modifier.height(6.dp))
-        CompactMedicationRow(evaluation = verdict.cwmpParacetamol)
-        Spacer(modifier = Modifier.height(6.dp))
-        CompactMedicationRow(evaluation = verdict.cwmpMeloxicam)
-    }
-}
-
-@Composable
-private fun CompactMedicationRow(evaluation: MedicationEvaluation) {
-    val tactical = LocalTacticalColors.current
-    val permitted = evaluation.decision == MedicationDecision.PERMITTED
-    val accent: Color = if (permitted) tactical.safeGreen else tactical.dangerCrimson
-    val bg: Color = if (permitted) tactical.safeGreenContainer else tactical.dangerCrimsonContainer
-
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = bg,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(10.dp)) {
+        if (showPainSlider) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = if (permitted) Icons.Rounded.CheckCircle else Icons.Rounded.Block,
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Шкала болю (1–10)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                TacticalStatusPill(
+                    text = "$clampedPain / 10 • $painLabelUk",
+                    containerColor = painColor.copy(alpha = 0.18f),
+                    contentColor = painColor
+                )
+            }
+
+            Slider(
+                value = clampedPain.toFloat(),
+                onValueChange = { onPainScoreChanged(it.roundToInt().coerceIn(1, 10)) },
+                valueRange = 1f..10f,
+                steps = 8,
+                colors = SliderDefaults.colors(
+                    thumbColor = painColor,
+                    activeTrackColor = painColor,
+                    inactiveTrackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                )
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = safetyBg,
+            border = BorderStroke(1.dp, safetyAccent.copy(alpha = 0.5f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(12.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Icon(
+                    imageVector = if (hasHardBlock) Icons.Rounded.Block else Icons.Rounded.VerifiedUser,
+                    contentDescription = null,
+                    tint = safetyAccent,
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = evaluation.medicationNameUk,
-                        style = MaterialTheme.typography.labelMedium,
+                        text = if (hasHardBlock) "Застереження щодо ліків" else "Безпека знеболення",
+                        style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
+                        color = safetyAccent
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = conciseGuidanceUk,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
-                TacticalStatusPill(
-                    text = if (permitted) "ДОЗВОЛЕНО" else "ЗАБЛОКОВАНО",
-                    containerColor = accent.copy(alpha = 0.2f),
-                    contentColor = accent
-                )
             }
-            if (evaluation.dosageUk != null) {
-                Spacer(modifier = Modifier.height(3.dp))
-                Text(
-                    text = evaluation.dosageUk,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = accent
-                )
-            }
-            Spacer(modifier = Modifier.height(3.dp))
-            Text(
-                text = evaluation.explanationUk,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }

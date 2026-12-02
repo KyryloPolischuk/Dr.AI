@@ -21,10 +21,64 @@ class Tier2VectorClassifierTest {
     }
 
     @Test
-    fun ragKnowledgeBase_loadsAll12UkrainianProtocols() {
-        assertEquals(12, documents.size)
-        assertEquals(12, classifier.indexedProtocolCount())
+    fun ragKnowledgeBase_loadsAll19UkrainianProtocols() {
+        assertEquals(19, documents.size)
+        assertEquals(19, classifier.indexedProtocolCount())
         assertTrue(documents.all { it.titleUk.isNotBlank() && it.stepsUk.isNotEmpty() })
+    }
+
+    @Test
+    fun vomitingQuery_classifiesConfidentlyAsNonTraumaProtocol() {
+        val result = classifier.classify("у мене сильна блювота і нудота, підозра на отруєння")
+
+        assertTrue("Expected confident Tier 2 match, score=${result.bestMatch?.similarityScore}", result.isConfidentMatch)
+        assertEquals("urgent_vomiting_nausea_poisoning", result.bestMatch?.document?.id)
+        assertFalse(result.bestMatch!!.document.isTraumaProtocol())
+    }
+
+    @Test
+    fun highFeverQuery_classifiesConfidentlyAsNonTraumaProtocol() {
+        val result = classifier.classify("висока температура, гарячка і мене сильно знобить")
+
+        assertTrue("Expected confident Tier 2 match, score=${result.bestMatch?.similarityScore}", result.isConfidentMatch)
+        assertEquals("urgent_high_fever", result.bestMatch?.document?.id)
+        assertFalse(result.bestMatch!!.document.isTraumaProtocol())
+    }
+
+    @Test
+    fun headacheQuery_classifiesConfidentlyAsNonTraumaProtocol() {
+        val result = classifier.classify("сильно болить голова, пульсує у скронях, схоже на мігрень")
+
+        assertTrue("Expected confident Tier 2 match, score=${result.bestMatch?.similarityScore}", result.isConfidentMatch)
+        assertEquals("urgent_headache_migraine", result.bestMatch?.document?.id)
+        assertFalse(result.bestMatch!!.document.isTraumaProtocol())
+    }
+
+    @Test
+    fun abdominalPainQuery_classifiesConfidentlyAsNonTraumaProtocol() {
+        val result = classifier.classify("гострий біль у животі, різі в правому боці")
+
+        assertTrue("Expected confident Tier 2 match, score=${result.bestMatch?.similarityScore}", result.isConfidentMatch)
+        assertEquals("urgent_abdominal_pain", result.bestMatch?.document?.id)
+        assertFalse(result.bestMatch!!.document.isTraumaProtocol())
+    }
+
+    @Test
+    fun allergyQuery_classifiesConfidentlyAsNonTraumaProtocol() {
+        val result = classifier.classify("алергічна реакція, висип і набряк після укусу оси")
+
+        assertTrue("Expected confident Tier 2 match, score=${result.bestMatch?.similarityScore}", result.isConfidentMatch)
+        assertEquals("urgent_allergic_reaction_anaphylaxis", result.bestMatch?.document?.id)
+        assertFalse(result.bestMatch!!.document.isTraumaProtocol())
+    }
+
+    @Test
+    fun minorCutQuery_classifiesConfidentlyAsNonTraumaProtocol() {
+        val result = classifier.classify("порізав палець, як правильно обробити невелику рану")
+
+        assertTrue("Expected confident Tier 2 match, score=${result.bestMatch?.similarityScore}", result.isConfidentMatch)
+        assertEquals("urgent_cuts_minor_wounds", result.bestMatch?.document?.id)
+        assertFalse(result.bestMatch!!.document.isTraumaProtocol())
     }
 
     @Test
@@ -85,7 +139,7 @@ class Tier2VectorClassifierTest {
 
     @Test
     fun ambiguousOrUnrelatedSymptoms_fallBelowThresholdToEscalateToTier3() {
-        val result = classifier.classify("дивна висипка на спині після сну в наметі та легка втома третій день")
+        val result = classifier.classify("незвична сонливість після нічного чергування та легка втома в очах")
 
         assertFalse(
             "Expected fallback to Tier 3, but got confident match ${result.bestMatch?.document?.id} (${result.bestMatch?.similarityScore})",

@@ -28,7 +28,9 @@ data class TriageDispatchUpdate(
     val backendMode: InferenceBackendMode? = null,
     val latencyMs: Double,
     val confidenceScore: Double? = null,
+    val matchedProtocolId: String? = null,
     val matchedProtocolTitleUk: String? = null,
+    val isTraumaContext: Boolean = false,
     val safeTextUk: String,
     val isStreamingComplete: Boolean,
     val wasSafetyOverridden: Boolean,
@@ -36,7 +38,8 @@ data class TriageDispatchUpdate(
     val detectedUnsafeTerms: List<String> = emptyList(),
     val triggeredClinicalEvent: ClinicalTrigger? = null,
     val updatedClinicalState: CasualtyClinicalState,
-    val recommendedWidget: RecommendedWidget = RecommendedWidget.NONE
+    val recommendedWidget: RecommendedWidget = RecommendedWidget.NONE,
+    val clarifyingWidget: ClarifyingWidgetSpec? = null
 )
 
 /**
@@ -44,7 +47,7 @@ data class TriageDispatchUpdate(
  *
  * Dispatch cascade:
  * 1. Tier 1 ([Tier1ReflexMatcher]): Sub-20ms deterministic Ukrainian Regex/Keyword match for critical emergencies.
- * 2. Tier 2 ([Tier2VectorClassifier]): Local TF-IDF + char n-gram cosine similarity over Ukrainian TCCC RAG protocols.
+ * 2. Tier 2 ([Tier2VectorClassifier]): Local TF-IDF + char n-gram cosine similarity over Ukrainian medical protocols.
  * 3. Tier 3 ([LocalLlmRuntime]): On-device MediaPipe GenAI quantized LLM (or Offline Grounded RAG Streamer fallback)
  *    with token streaming.
  *
@@ -57,7 +60,8 @@ class HybridTriageDispatcher(
     private val tier2Classifier: Tier2VectorClassifier,
     private val tier3LlmRuntime: LocalLlmRuntime,
     private val marchStateMachine: MarchStateMachine,
-    private val safetyGatekeeper: MedicationSafetyGatekeeper
+    private val safetyGatekeeper: MedicationSafetyGatekeeper,
+    private val clarificationEngine: ClarificationEngine = ClarificationEngine()
 ) {
 
     fun dispatch(
@@ -65,17 +69,14 @@ class HybridTriageDispatcher(
         currentClinicalState: CasualtyClinicalState,
         medicalProfile: MedicalProfileEntity?
     ): Flow<TriageDispatchUpdate> = flow {
-        val syncedState = if (medicalProfile != null) {
-            marchStateMachine.reduce(
-                currentClinicalState,
-                MarchEvent.SyncPatientProfile(
-                    allergies = medicalProfile.allergyList(),
-                    diagnoses = medicalProfile.diagnosisList()
-                )
+        // Strictly respect PatientContextMode: when medicalProfile == null ("Інша особа"), clear personal allergies/diagnoses
+        val syncedState = marchStateMachine.reduce(
+            currentClinicalState,
+            MarchEvent.SyncPatientProfile(
+                allergies = medicalProfile?.allergyList().orEmpty(),
+                diagnoses = medicalProfile?.diagnosisList().orEmpty()
             )
-        } else {
-            currentClinicalState
-        }
+        )
 
         // === TIER 1: Zero-Latency Reflex Matcher (<20 ms) ===
         val tier1Hit = tier1Matcher.match(queryUk)
@@ -91,7 +92,9 @@ class HybridTriageDispatcher(
                 TriageDispatchUpdate(
                     tier = DispatchTier.TIER_1_REFLEX,
                     latencyMs = tier1Hit.latencyMs,
+                    matchedProtocolId = tier1Hit.ruleId,
                     matchedProtocolTitleUk = tier1Hit.titleUk,
+                    isTraumaContext = true,
                     safeTextUk = sanitized.safeTextUk,
                     isStreamingComplete = true,
                     wasSafetyOverridden = sanitized.wasOverridden,
@@ -110,23 +113,34 @@ class HybridTriageDispatcher(
         val bestMatch = tier2Result.bestMatch
         if (tier2Result.isConfidentMatch && bestMatch != null) {
             val doc = bestMatch.document
-            val rawProtocolUk = doc.formatUkrainianProtocol()
+            val isTrauma = doc.isTraumaProtocol()
+            val rawProtocolUk = buildString {
+                append(doc.formatUkrainianProtocol())
+                val relevantProfileNote = buildContextualProfileNote(doc.id, queryUk, medicalProfile)
+                if (relevantProfileNote != null) {
+                    append("\n\n").append(relevantProfileNote)
+                }
+            }
             val sanitized = safetyGatekeeper.enforceSafetyOnResponse(rawProtocolUk, syncedState)
             val finalState = recordBlockedAuditIfNeeded(syncedState, sanitized.detectedUnsafeTerms)
+            val clarifyingWidget = clarificationEngine.suggestWidgetForProtocol(doc.id, queryUk)
 
             emit(
                 TriageDispatchUpdate(
                     tier = DispatchTier.TIER_2_VECTOR,
                     latencyMs = tier2Result.latencyMs,
                     confidenceScore = bestMatch.similarityScore,
+                    matchedProtocolId = doc.id,
                     matchedProtocolTitleUk = doc.titleUk,
+                    isTraumaContext = isTrauma,
                     safeTextUk = sanitized.safeTextUk,
                     isStreamingComplete = true,
                     wasSafetyOverridden = sanitized.wasOverridden,
                     safetyOverrideBannerUk = sanitized.overrideBannerUk,
                     detectedUnsafeTerms = sanitized.detectedUnsafeTerms,
                     updatedClinicalState = finalState,
-                    recommendedWidget = doc.resolvedWidget()
+                    recommendedWidget = doc.resolvedWidget(),
+                    clarifyingWidget = clarifyingWidget
                 )
             )
             return@flow
@@ -135,9 +149,16 @@ class HybridTriageDispatcher(
         // === TIER 3: On-Device MediaPipe LLM / Offline Grounded RAG Streaming ===
         val startNs = System.nanoTime()
         val ragContext = tier2Result.topCandidates
-            .filter { it.similarityScore >= 0.08 }
+            .filter { it.similarityScore >= 0.14 }
             .map { it.document }
         val backendMode = tier3LlmRuntime.currentBackendMode()
+        val inferredTrauma = ragContext.firstOrNull()?.isTraumaProtocol() == true
+        val fallbackWidget = if (!inferredTrauma) {
+            ragContext.firstOrNull()?.let { clarificationEngine.suggestWidgetForProtocol(it.id, queryUk) }
+                ?: clarificationEngine.suggestFallbackWidget()
+        } else {
+            null
+        }
 
         val rawAccumulator = StringBuilder()
         var lastSanitized = safetyGatekeeper.enforceSafetyOnResponse("", syncedState)
@@ -156,7 +177,9 @@ class HybridTriageDispatcher(
                     tier = DispatchTier.TIER_3_LLM,
                     backendMode = backendMode,
                     latencyMs = elapsedMs,
+                    matchedProtocolId = ragContext.firstOrNull()?.id,
                     matchedProtocolTitleUk = ragContext.firstOrNull()?.titleUk,
+                    isTraumaContext = inferredTrauma,
                     safeTextUk = lastSanitized.safeTextUk,
                     isStreamingComplete = false,
                     wasSafetyOverridden = lastSanitized.wasOverridden,
@@ -175,18 +198,52 @@ class HybridTriageDispatcher(
                 tier = DispatchTier.TIER_3_LLM,
                 backendMode = backendMode,
                 latencyMs = finalElapsedMs,
+                matchedProtocolId = ragContext.firstOrNull()?.id,
                 matchedProtocolTitleUk = ragContext.firstOrNull()?.titleUk,
+                isTraumaContext = inferredTrauma,
                 safeTextUk = lastSanitized.safeTextUk.ifBlank {
-                    "Не вдалося сформувати відповідь. Перейдіть до покрокового протоколу M.A.R.C.H."
+                    "Опишіть симптоми трохи детальніше або оберіть варіант нижче."
                 },
                 isStreamingComplete = true,
                 wasSafetyOverridden = lastSanitized.wasOverridden,
                 safetyOverrideBannerUk = lastSanitized.overrideBannerUk,
                 detectedUnsafeTerms = lastSanitized.detectedUnsafeTerms,
                 updatedClinicalState = finalState,
-                recommendedWidget = RecommendedWidget.NONE
+                recommendedWidget = RecommendedWidget.NONE,
+                clarifyingWidget = fallbackWidget
             )
         )
+    }
+
+    private fun buildContextualProfileNote(
+        protocolId: String,
+        queryUk: String,
+        profile: MedicalProfileEntity?
+    ): String? {
+        if (profile == null) return null
+        val notes = mutableListOf<String>()
+
+        val diabetesRelevant = protocolId in setOf(
+            "emergency_diabetic_hypoglycemia",
+            "urgent_vomiting_nausea_poisoning",
+            "urgent_high_fever",
+            "urgent_fainting_syncope"
+        )
+        if (diabetesRelevant && profile.specialDiagnoses.contains("діабет", ignoreCase = true)) {
+            notes += "Урахування вашого профілю (${profile.specialDiagnoses}): контролюйте рівень глюкози крові частіше."
+        }
+
+        val allergyRelevant = protocolId in setOf(
+            "tccc_cwmp_analgesia",
+            "urgent_allergic_reaction_anaphylaxis",
+            "urgent_high_fever",
+            "urgent_headache_migraine"
+        ) || queryUk.contains("лік", ignoreCase = true) || queryUk.contains("таблет", ignoreCase = true)
+        if (allergyRelevant && profile.allergies.isNotBlank()) {
+            notes += "Алергії у вашому профілі: ${profile.allergies} — перевіряйте склад будь-яких ліків."
+        }
+
+        return notes.takeIf { it.isNotEmpty() }?.joinToString(" ")
     }
 
     private fun recordBlockedAuditIfNeeded(

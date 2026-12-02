@@ -192,7 +192,9 @@ class Tier3LocalLlmEngine(
     }.flowOn(Dispatchers.Default)
 
     /**
-     * Composes a structured, grounded Ukrainian synthesis when no MediaPipe weight file is installed.
+     * Composes a clean, natural Ukrainian clinical response when no MediaPipe weight file is installed.
+     * Avoids technical jargon, avoids dumping M.A.R.C.H. on everyday symptoms, and only references
+     * personal profile details when clinically relevant.
      */
     internal fun composeGroundedUkrainianResponse(
         queryUk: String,
@@ -200,55 +202,55 @@ class Tier3LocalLlmEngine(
         profile: MedicalProfileEntity?,
         clinicalState: CasualtyClinicalState
     ): String {
-        val verdict = gatekeeper.evaluateProtocol(clinicalState)
         return buildString {
-            append("🧠 Аналіз складного звернення (Локальний RAG-синтез, 100% офлайн)\n")
-            append("Запит: «").append(queryUk.trim()).append("»\n\n")
-
             if (ragContext.isNotEmpty()) {
-                append("📌 Найближчі протоколи TCCC у локальній базі:\n")
-                ragContext.take(2).forEachIndexed { index, doc ->
-                    append("${index + 1}. ${doc.titleUk}\n")
-                    append("   ${doc.summaryUk}\n")
-                    doc.stepsUk.take(3).forEach { step ->
-                        append("   • $step\n")
-                    }
-                    append("\n")
+                val primary = ragContext.first()
+                append(primary.summaryUk)
+                append("\n\nЩо робити зараз:\n")
+                primary.stepsUk.take(4).forEach { step ->
+                    append(step).append("\n")
+                }
+                if (primary.contraindicationsUk.isNotBlank()) {
+                    append("\nВажливо: ").append(primary.contraindicationsUk)
                 }
             } else {
-                append("📌 Рекомендована первинна оцінка за алгоритмом M.A.R.C.H.:\n")
-                append("1. M — Виключіть масивну кровотечу (турнікет / тампонування).\n")
-                append("2. A — Перевірте свідомість (AVPU) та прохідність дихальних шляхів.\n")
-                append("3. R — Оцініть дихання та цілісність грудної клітки.\n")
-                append("4. C — Оцініть пульс та ознаки шоку.\n")
-                append("5. H — Запобігайте гіпотермії та перевірте ознаки ЧМТ.\n\n")
+                append("Щоб дати точний і безпечний план дій, уточніть, будь ласка, характер симптомів нижче.\n\n")
+                append("Поки що базові кроки:\n")
+                append("1. Переконайтеся, що людина перебуває у безпечному місці, у свідомості та дихає рівно.\n")
+                append("2. Якщо є раптовий сильний біль, задишка, кровотеча або сплутаність свідомості — негайно зверніться по екстрену допомогу (103).\n")
+                append("3. Оберіть найближчий варіант нижче або опишіть симптоми детальніше.")
             }
 
-            if (profile != null) {
-                append("🩺 Урахування медичного профілю (${profile.fullName}):\n")
-                if (profile.specialDiagnoses.isNotBlank()) {
-                    append("• Особливі діагнози: ${profile.specialDiagnoses}.")
-                    if (profile.specialDiagnoses.contains("діабет", ignoreCase = true)) {
-                        append(" При слабкості, холодному поті чи сплутаності свідомості негайно перевірте рівень глюкози (ризик гіпоглікемії).")
-                    }
-                    append("\n")
-                }
-                if (profile.allergies.isNotBlank()) {
-                    append("• Зафіксовані алергії: ${profile.allergies} — уникайте відповідних препаратів!\n")
-                }
-                append("\n")
+            val profileHint = buildRelevantProfileHint(queryUk, profile)
+            if (profileHint != null) {
+                append("\n\n").append(profileHint)
             }
-
-            append("🛡️ Фармакологічний шлюз безпеки:\n")
-            if (verdict.cwmpParacetamol.decision == MedicationDecision.PERMITTED &&
-                verdict.cwmpMeloxicam.decision == MedicationDecision.PERMITTED
-            ) {
-                append("• За відсутності алергії допустимий набір CWMP/IFAK: Парацетамол 1000 мг + Мелоксикам 15 мг.\n")
-            } else {
-                append("• Пероральні препарати CWMP/IFAK наразі заблоковані (потрібно підтвердити свідомість та відсутність проникаючої травми тулуба).\n")
-            }
-            append("• Заборонено давати Ібупрофен, Аспірин та інші неселективні НПЗЗ при травмі або кровотечі.")
         }.trim()
+    }
+
+    private fun buildRelevantProfileHint(
+        queryUk: String,
+        profile: MedicalProfileEntity?
+    ): String? {
+        if (profile == null) return null
+        val q = queryUk.lowercase()
+        val notes = mutableListOf<String>()
+
+        val isMetabolicSymptom = listOf(
+            "блювот", "нудот", "слабк", "памороч", "цукор", "діабет", "інсулін", "піт", "тремт", "температур", "зомл"
+        ).any { q.contains(it) }
+        if (isMetabolicSymptom && profile.specialDiagnoses.contains("діабет", ignoreCase = true)) {
+            notes += "З огляду на ваш діагноз (${profile.specialDiagnoses}), перевірте рівень глюкози крові."
+        }
+
+        val isMedicationOrAllergyQuery = listOf(
+            "лік", "таблет", "знебол", "антибіот", "препарат", "алергі", "висип", "набряк", "температур"
+        ).any { q.contains(it) }
+        if (isMedicationOrAllergyQuery && profile.allergies.isNotBlank()) {
+            notes += "Врахуйте зафіксовані алергії профілю: ${profile.allergies}."
+        }
+
+        return notes.takeIf { it.isNotEmpty() }?.joinToString(" ")
     }
 
     /**

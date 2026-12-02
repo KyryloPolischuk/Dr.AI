@@ -125,7 +125,7 @@ class HybridTriageDispatcherTest {
         )
 
         val updates = dispatcher.dispatch(
-            queryUk = "дивна висипка після сну в наметі та легка ломота",
+            queryUk = "незвична ломота в суглобах та легка втома після сну",
             currentClinicalState = bleedingState,
             medicalProfile = mockProfile
         ).toList()

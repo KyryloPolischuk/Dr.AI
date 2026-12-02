@@ -112,6 +112,37 @@ class MedicationSafetyGatekeeper {
     }
 
     /**
+     * Produces a crisp, single-sentence clinical medication guidance summary tailored to the
+     * current patient state for clean contextual UI display (instead of dumping 3 separate cards).
+     */
+    fun buildConciseGuidanceUk(state: CasualtyClinicalState): String {
+        val verdict = evaluateProtocol(state)
+        val cwmpAllowed = verdict.cwmpParacetamol.decision == MedicationDecision.PERMITTED &&
+            verdict.cwmpMeloxicam.decision == MedicationDecision.PERMITTED
+        val allergyNote = state.patientAllergies
+            .takeIf { it.isNotEmpty() }
+            ?.let { " Уникайте алергенів профілю (${it.joinToString(", ")})." }
+            .orEmpty()
+
+        return when {
+            state.hasMassiveHemorrhage == true && cwmpAllowed ->
+                "НПЗЗ (Ібупрофен, Аспірин) суворо заборонені через кровотечу; допустимий набір CWMP/IFAK (Парацетамол 1000 мг + Мелоксикам 15 мг).$allergyNote"
+
+            state.isConscious == false ->
+                "Будь-які пероральні знеболювальні (CWMP/IFAK та НПЗЗ) заборонені, оскільки людина непритомна (ризик аспірації).$allergyNote"
+
+            state.hasPenetratingTorsoTrauma == true ->
+                "Пероральні препарати CWMP/IFAK та НПЗЗ заборонені через проникаюче поранення тулуба.$allergyNote"
+
+            cwmpAllowed ->
+                "Безпечне знеболення першої лінії — Парацетамол 1000 мг або Мелоксикам 15 мг (CWMP/IFAK); уникайте НПЗЗ при ризику кровотечі.$allergyNote"
+
+            else ->
+                "Перед прийомом таблеток підтвердіть ясну свідомість та відсутність кровотечі й травми тулуба; при підозрі на кровотечу НПЗЗ (Ібупрофен, Аспірин) заборонені.$allergyNote"
+        }
+    }
+
+    /**
      * Post-inference deterministic safety filter.
      * Scans any Tier 2 or Tier 3 LLM output and unconditionally overrides unsafe medication advice.
      */

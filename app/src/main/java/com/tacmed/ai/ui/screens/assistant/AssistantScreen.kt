@@ -1,5 +1,12 @@
 package com.tacmed.ai.ui.screens.assistant
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.speech.RecognizerIntent
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +33,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -74,7 +83,40 @@ fun AssistantScreen(
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     var inputText by rememberSaveable { mutableStateOf("") }
+
+    val voicePromptText = stringResource(id = R.string.assistant_voice_prompt)
+    val voiceUnavailableText = stringResource(id = R.string.assistant_voice_unavailable)
+
+    val speechLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val recognized = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!recognized.isNullOrEmpty()) {
+                inputText = if (inputText.isBlank()) recognized else "${inputText.trim()} $recognized"
+            }
+        }
+    }
+
+    val launchVoiceInput: () -> Unit = {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "uk-UA")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "uk-UA")
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, voicePromptText)
+        }
+        try {
+            speechLauncher.launch(intent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(context, voiceUnavailableText, Toast.LENGTH_SHORT).show()
+        }
+    }
 
     val quickPrompts = remember {
         listOf(
@@ -105,6 +147,7 @@ fun AssistantScreen(
                 inputText = inputText,
                 onInputChange = { inputText = it },
                 onSubmit = submitQuery,
+                onVoiceInput = launchVoiceInput,
                 quickPrompts = quickPrompts,
                 onQuickPromptClick = { viewModel.sendQuery(it) }
             )
@@ -114,6 +157,7 @@ fun AssistantScreen(
                 inputText = inputText,
                 onInputChange = { inputText = it },
                 onSubmit = submitQuery,
+                onVoiceInput = launchVoiceInput,
                 onMarchEvent = viewModel::onMarchEvent,
                 onRecordTourniquet = viewModel::recordTourniquetApplied,
                 onRecordCprCycles = viewModel::recordCprCycles,
@@ -130,6 +174,7 @@ private fun AssistantLandingView(
     inputText: String,
     onInputChange: (String) -> Unit,
     onSubmit: () -> Unit,
+    onVoiceInput: () -> Unit,
     quickPrompts: List<String>,
     onQuickPromptClick: (String) -> Unit
 ) {
@@ -160,6 +205,7 @@ private fun AssistantLandingView(
             value = inputText,
             onValueChange = onInputChange,
             onSubmit = onSubmit,
+            onVoiceInput = onVoiceInput,
             enabled = true
         )
 
@@ -198,6 +244,7 @@ private fun AssistantConversationView(
     inputText: String,
     onInputChange: (String) -> Unit,
     onSubmit: () -> Unit,
+    onVoiceInput: () -> Unit,
     onMarchEvent: (MarchEvent) -> Unit,
     onRecordTourniquet: (String, Long) -> Unit,
     onRecordCprCycles: (Int) -> Unit,
@@ -270,6 +317,7 @@ private fun AssistantConversationView(
             value = inputText,
             onValueChange = onInputChange,
             onSubmit = onSubmit,
+            onVoiceInput = onVoiceInput,
             enabled = !uiState.isStreaming
         )
 
@@ -414,13 +462,15 @@ private fun AssistantResponseCard(
 }
 
 /**
- * Figma-faithful rounded pill input bar ("Що вас турбує?") with Dr. AI emblem and right arrow CTA.
+ * Figma-faithful rounded pill input bar ("Що вас турбує?") with Dr. AI emblem,
+ * offline-friendly Ukrainian voice dictation mic button, and right arrow send CTA.
  */
 @Composable
 private fun DrAiPillInputBar(
     value: String,
     onValueChange: (String) -> Unit,
     onSubmit: () -> Unit,
+    onVoiceInput: () -> Unit,
     enabled: Boolean,
     modifier: Modifier = Modifier
 ) {
@@ -475,9 +525,22 @@ private fun DrAiPillInputBar(
             }
 
             IconButton(
+                onClick = onVoiceInput,
+                enabled = enabled,
+                modifier = Modifier.size(40.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Mic,
+                    contentDescription = stringResource(id = R.string.assistant_voice_input_cd),
+                    tint = if (enabled) tactical.khakiAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+
+            IconButton(
                 onClick = onSubmit,
                 enabled = enabled && value.isNotBlank(),
-                modifier = Modifier.size(44.dp)
+                modifier = Modifier.size(42.dp)
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowForward,

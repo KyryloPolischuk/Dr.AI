@@ -24,7 +24,7 @@ import com.tacmed.ai.data.local.entity.ReminderCommandEntity
         ReminderCommandEntity::class,
         CasualtyCardEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 abstract class TacMedDatabase : RoomDatabase() {
@@ -42,6 +42,7 @@ abstract class TacMedDatabase : RoomDatabase() {
                 TacMedDatabase::class.java,
                 DATABASE_NAME
             )
+                .fallbackToDestructiveMigration(dropAllTables = true)
                 .addCallback(SeedDatabaseCallback())
                 .build()
         }

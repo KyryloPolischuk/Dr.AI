@@ -68,7 +68,9 @@ data class CasualtyClinicalState(
     val patientDiagnoses: List<String> = emptyList(),
     val completedStages: Set<MarchStage> = emptySet(),
     val interventionsLog: List<String> = emptyList(),
-    val blockedMedicationsLog: List<String> = emptyList()
+    val blockedMedicationsLog: List<String> = emptyList(),
+    val escalationCount: Int = 0,
+    val activeFeedbackUk: String? = null
 ) {
     /**
      * Derives AVPU consciousness grade for DD Form 1380.
@@ -90,6 +92,7 @@ data class CasualtyClinicalState(
         injuryLocation: String = tourniquetLocation ?: if (hasPenetratingTorsoTrauma == true) "Грудна клітка / тулуб" else "Не уточнено",
         medicationsAdministered: String = "",
         notes: String = interventionsLog.joinToString("; "),
+        chatHistoryJson: String = "[]",
         timestampEpochMs: Long = System.currentTimeMillis()
     ): CasualtyCardEntity = CasualtyCardEntity(
         battleRosterNumber = battleRosterNumber,
@@ -114,6 +117,7 @@ data class CasualtyClinicalState(
         medicationsAdministered = medicationsAdministered,
         blockedMedicationsLog = blockedMedicationsLog.joinToString("; "),
         marchStageReached = "${currentStage.code} — ${currentStage.titleUk}",
-        notes = notes
+        notes = notes,
+        chatHistoryJson = chatHistoryJson
     )
 }

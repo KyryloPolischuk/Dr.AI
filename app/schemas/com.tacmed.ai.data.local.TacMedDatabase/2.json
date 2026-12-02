@@ -1,0 +1,296 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 2,
+    "identityHash": "beb5ca1705a6e3b7fd8bad3ed2fdae59",
+    "entities": [
+      {
+        "tableName": "medical_profile",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `fullName` TEXT NOT NULL, `age` INTEGER NOT NULL, `heightCm` INTEGER NOT NULL, `weightKg` INTEGER NOT NULL, `bloodType` TEXT NOT NULL, `allergies` TEXT NOT NULL, `specialDiagnoses` TEXT NOT NULL, `emergencyNotes` TEXT NOT NULL, `updatedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fullName",
+            "columnName": "fullName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "age",
+            "columnName": "age",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "heightCm",
+            "columnName": "heightCm",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "weightKg",
+            "columnName": "weightKg",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "bloodType",
+            "columnName": "bloodType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "allergies",
+            "columnName": "allergies",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "specialDiagnoses",
+            "columnName": "specialDiagnoses",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "emergencyNotes",
+            "columnName": "emergencyNotes",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtEpochMs",
+            "columnName": "updatedAtEpochMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        }
+      },
+      {
+        "tableName": "reminder_commands",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, `dosageNote` TEXT NOT NULL, `hour` INTEGER NOT NULL, `minute` INTEGER NOT NULL, `repeatDaily` INTEGER NOT NULL, `isEnabled` INTEGER NOT NULL, `workRequestTag` TEXT NOT NULL, `createdAtEpochMs` INTEGER NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dosageNote",
+            "columnName": "dosageNote",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hour",
+            "columnName": "hour",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "minute",
+            "columnName": "minute",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "repeatDaily",
+            "columnName": "repeatDaily",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isEnabled",
+            "columnName": "isEnabled",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "workRequestTag",
+            "columnName": "workRequestTag",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtEpochMs",
+            "columnName": "createdAtEpochMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        }
+      },
+      {
+        "tableName": "casualty_cards",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `battleRosterNumber` TEXT NOT NULL, `casualtyName` TEXT NOT NULL, `timestampEpochMs` INTEGER NOT NULL, `mechanismOfInjury` TEXT NOT NULL, `injuryLocation` TEXT NOT NULL, `avpuLevel` TEXT NOT NULL, `painScore` INTEGER NOT NULL, `pulseBpm` INTEGER, `respiratoryRate` INTEGER, `activeHemorrhage` INTEGER NOT NULL, `penetratingTorsoTrauma` INTEGER NOT NULL, `tourniquetApplied` INTEGER NOT NULL, `tourniquetLocation` TEXT, `tourniquetAppliedAtEpochMs` INTEGER, `airwayIntervention` TEXT, `chestSealApplied` INTEGER NOT NULL, `cprCyclesCompleted` INTEGER NOT NULL, `medicationsAdministered` TEXT NOT NULL, `blockedMedicationsLog` TEXT NOT NULL, `marchStageReached` TEXT NOT NULL, `notes` TEXT NOT NULL, `chatHistoryJson` TEXT NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "battleRosterNumber",
+            "columnName": "battleRosterNumber",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "casualtyName",
+            "columnName": "casualtyName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "timestampEpochMs",
+            "columnName": "timestampEpochMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mechanismOfInjury",
+            "columnName": "mechanismOfInjury",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "injuryLocation",
+            "columnName": "injuryLocation",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "avpuLevel",
+            "columnName": "avpuLevel",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "painScore",
+            "columnName": "painScore",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pulseBpm",
+            "columnName": "pulseBpm",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "respiratoryRate",
+            "columnName": "respiratoryRate",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "activeHemorrhage",
+            "columnName": "activeHemorrhage",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "penetratingTorsoTrauma",
+            "columnName": "penetratingTorsoTrauma",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tourniquetApplied",
+            "columnName": "tourniquetApplied",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tourniquetLocation",
+            "columnName": "tourniquetLocation",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "tourniquetAppliedAtEpochMs",
+            "columnName": "tourniquetAppliedAtEpochMs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "airwayIntervention",
+            "columnName": "airwayIntervention",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "chestSealApplied",
+            "columnName": "chestSealApplied",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "cprCyclesCompleted",
+            "columnName": "cprCyclesCompleted",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "medicationsAdministered",
+            "columnName": "medicationsAdministered",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "blockedMedicationsLog",
+            "columnName": "blockedMedicationsLog",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "marchStageReached",
+            "columnName": "marchStageReached",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "notes",
+            "columnName": "notes",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "chatHistoryJson",
+            "columnName": "chatHistoryJson",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'beb5ca1705a6e3b7fd8bad3ed2fdae59')"
+    ]
+  }
+}

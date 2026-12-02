@@ -26,7 +26,8 @@ enum class AppThemeMode {
 data class UserPreferences(
     val themeMode: AppThemeMode = AppThemeMode.DARK,
     val notificationsEnabled: Boolean = true,
-    val customLlmModelPath: String? = null
+    val customLlmModelPath: String? = null,
+    val hasCompletedOnboarding: Boolean = false
 )
 
 /**
@@ -53,7 +54,8 @@ class UserPreferencesRepository(
             UserPreferences(
                 themeMode = themeMode,
                 notificationsEnabled = prefs[KEY_NOTIFICATIONS_ENABLED] ?: true,
-                customLlmModelPath = prefs[KEY_CUSTOM_LLM_MODEL_PATH]?.takeIf { it.isNotBlank() }
+                customLlmModelPath = prefs[KEY_CUSTOM_LLM_MODEL_PATH]?.takeIf { it.isNotBlank() },
+                hasCompletedOnboarding = prefs[KEY_HAS_COMPLETED_ONBOARDING] ?: false
             )
         }
 
@@ -79,9 +81,16 @@ class UserPreferencesRepository(
         }
     }
 
+    suspend fun setHasCompletedOnboarding(completed: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_HAS_COMPLETED_ONBOARDING] = completed
+        }
+    }
+
     companion object {
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         private val KEY_NOTIFICATIONS_ENABLED = booleanPreferencesKey("notifications_enabled")
         private val KEY_CUSTOM_LLM_MODEL_PATH = stringPreferencesKey("custom_llm_model_path")
+        private val KEY_HAS_COMPLETED_ONBOARDING = booleanPreferencesKey("has_completed_onboarding")
     }
 }

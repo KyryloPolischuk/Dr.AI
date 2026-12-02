@@ -12,6 +12,9 @@
     <!-- Assistant Screen -->
     <string name="assistant_input_placeholder">Що вас турбує?</string>
     <string name="assistant_send_cd">Надіслати запит</string>
+    <string name="assistant_voice_input_cd">Голосове введення</string>
+    <string name="assistant_voice_prompt">Опишіть симптоми голосом…</string>
+    <string name="assistant_voice_unavailable">Голосове введення недоступне на цьому пристрої</string>
     <string name="assistant_new_chat_cd">Новий запит</string>
 
     <!-- Saved Cards Screen (DD Form 1380) -->
@@ -19,6 +22,7 @@
     <string name="saved_empty_title">Збережених карток поки немає</string>
     <string name="saved_empty_subtitle">Опишіть симптоми в Асистенті та натисніть «Зберегти картку пораненого (DD Form 1380)», щоб зберегти запис локально.</string>
     <string name="saved_go_to_assistant">Перейти до Асистента</string>
+    <string name="saved_open_chat">Відкрити діалог</string>
 
     <!-- Profile Screen -->
     <string name="profile_title">Профіль</string>
@@ -37,4 +41,12 @@
     <string name="settings_notifications_title">Сповіщення та дозволи</string>
     <string name="settings_notifications_grant">Надати дозвіл</string>
     <string name="settings_notifications_revoke">Відкликати / ОС</string>
+    <string name="settings_onboarding_title">Інструкція та можливості</string>
+    <string name="settings_onboarding_subtitle">Переглянути початкове ознайомлення з Dr. AI</string>
+
+    <!-- Splash & Onboarding -->
+    <string name="splash_tagline">Тактична медицина • 100% офлайн</string>
+    <string name="onboarding_skip">Пропустити</string>
+    <string name="onboarding_next">Далі</string>
+    <string name="onboarding_start">Почати</string>
 </resources>

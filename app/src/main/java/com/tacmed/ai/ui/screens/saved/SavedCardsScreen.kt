@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -52,8 +53,9 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /**
- * Dedicated "Збережені" tab displaying locally persisted TCCC Casualty Cards (DD Form 1380)
- * in the Figma card aesthetic with expandable clinical details and a clean Ukrainian empty state.
+ * Dedicated "Збережені" tab displaying locally persisted TCCC Casualty Cards (DD Form 1380).
+ * Tapping a card expands a structured patient summary inline with a primary "Відкрити діалог"
+ * action that loads the full saved AI dialogue back into the Assistant tab.
  */
 @Composable
 fun SavedCardsScreen(
@@ -133,6 +135,10 @@ fun SavedCardsScreen(
                     SavedCasualtyCardItem(
                         card = card,
                         formattedDate = timeFormatter.format(Instant.ofEpochMilli(card.timestampEpochMs)),
+                        onOpenChat = {
+                            assistantViewModel.loadSavedSession(card)
+                            onNavigateToAssistant()
+                        },
                         onDelete = { assistantViewModel.deleteCasualtyCard(card.id) }
                     )
                 }
@@ -145,6 +151,7 @@ fun SavedCardsScreen(
 private fun SavedCasualtyCardItem(
     card: CasualtyCardEntity,
     formattedDate: String,
+    onOpenChat: () -> Unit,
     onDelete: () -> Unit
 ) {
     val tactical = LocalTacticalColors.current
@@ -194,7 +201,6 @@ private fun SavedCasualtyCardItem(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Concise Clinical Status Pills
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -236,6 +242,7 @@ private fun SavedCasualtyCardItem(
                     HorizontalDivider(color = tactical.cardBorder)
                     Spacer(modifier = Modifier.height(10.dp))
 
+                    DetailRow(label = "Постраждалий / Позивний", value = "${card.casualtyName} (${card.battleRosterNumber})")
                     DetailRow(label = "Свідомість (AVPU)", value = card.avpuLevel)
                     DetailRow(label = "Локалізація", value = card.injuryLocation)
                     if (card.tourniquetApplied) {
@@ -260,12 +267,37 @@ private fun SavedCasualtyCardItem(
                         DetailRow(label = "Журнал втручань", value = card.notes)
                     }
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Button(
+                            onClick = onOpenChat,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = tactical.criticalAccent,
+                                contentColor = tactical.onCriticalAccent
+                            )
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Chat,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(id = R.string.saved_open_chat),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+
                         IconButton(onClick = onDelete) {
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,

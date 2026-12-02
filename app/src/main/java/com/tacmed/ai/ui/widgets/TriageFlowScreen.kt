@@ -1,17 +1,19 @@
 package com.tacmed.ai.ui.widgets
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
@@ -33,7 +35,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.tacmed.ai.domain.safety.CasualtyClinicalState
 import com.tacmed.ai.domain.safety.GatekeeperProtocolVerdict
 import com.tacmed.ai.domain.safety.MarchEvent
@@ -67,12 +71,10 @@ fun InlineMarchTriageWidget(
             tactical.criticalAccent.copy(alpha = 0.65f)
         }
     ) {
-        // Compact M.A.R.C.H. stage pill row
+        // Full-width M A R C H P E stage pill strip — fits all 7 letters evenly with zero clipping
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             MarchStage.entries.forEach { stage ->
                 val isCurrent = stage == clinicalState.currentStage
@@ -91,17 +93,24 @@ fun InlineMarchTriageWidget(
                     onClick = {
                         onEvent(MarchEvent.NavigateToStage(stage, forceOverride = false))
                     },
+                    modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(10.dp),
                     color = bg,
                     border = BorderStroke(1.dp, if (isCurrent) tactical.criticalAccent else tactical.cardBorder)
                 ) {
-                    Text(
-                        text = stage.code,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = fg,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
+                    Box(
+                        modifier = Modifier.padding(vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = stage.code,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = fg,
+                            maxLines = 1,
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 }
             }
         }
@@ -157,9 +166,43 @@ fun InlineMarchTriageWidget(
             }
         }
 
+        // Immediate actionable feedback banner on every tap (eliminates silent / dead clicks)
+        AnimatedVisibility(visible = !clinicalState.activeFeedbackUk.isNullOrBlank()) {
+            val feedbackText = clinicalState.activeFeedbackUk.orEmpty()
+            val isUrgentFeedback = feedbackText.startsWith("🚨") || feedbackText.startsWith("⛔")
+            val isWarnFeedback = feedbackText.startsWith("⚠️")
+            val accent = when {
+                isUrgentFeedback -> tactical.dangerCrimson
+                isWarnFeedback -> tactical.warningAmber
+                else -> tactical.safeGreen
+            }
+            val bg = when {
+                isUrgentFeedback -> tactical.dangerCrimsonContainer
+                isWarnFeedback -> tactical.warningAmberContainer
+                else -> tactical.safeGreenContainer
+            }
+            Column {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = bg,
+                    border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = feedbackText,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Glove-friendly binary (Так / Ні) decision buttons
+        // Glove-friendly binary buttons with concise non-truncating labels
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -168,8 +211,9 @@ fun InlineMarchTriageWidget(
                 onClick = { onEvent(MarchEvent.AnswerBinary(answerYes = true)) },
                 modifier = Modifier
                     .weight(1f)
-                    .height(48.dp),
+                    .heightIn(min = 48.dp),
                 shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = tactical.criticalAccent,
                     contentColor = tactical.onCriticalAccent
@@ -177,9 +221,10 @@ fun InlineMarchTriageWidget(
             ) {
                 Text(
                     text = stagePrompt.yesLabelUk,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1
+                    maxLines = 2,
+                    textAlign = TextAlign.Center
                 )
             }
 
@@ -187,15 +232,18 @@ fun InlineMarchTriageWidget(
                 onClick = { onEvent(MarchEvent.AnswerBinary(answerYes = false)) },
                 modifier = Modifier
                     .weight(1f)
-                    .height(48.dp),
+                    .heightIn(min = 48.dp),
                 shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                 border = BorderStroke(1.2.dp, tactical.khakiAccent)
             ) {
                 Text(
                     text = stagePrompt.noLabelUk,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
+                    fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1
+                    maxLines = 2,
+                    textAlign = TextAlign.Center
                 )
             }
         }

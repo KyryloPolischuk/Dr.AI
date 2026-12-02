@@ -2,8 +2,14 @@ package com.tacmed.ai
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,7 +39,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,8 +72,11 @@ import com.tacmed.ai.ui.screens.profile.ProfileViewModel
 import com.tacmed.ai.ui.screens.saved.SavedCardsScreen
 import com.tacmed.ai.ui.screens.settings.SettingsScreen
 import com.tacmed.ai.ui.screens.settings.SettingsViewModel
+import com.tacmed.ai.ui.screens.startup.OnboardingScreen
+import com.tacmed.ai.ui.screens.startup.SplashScreen
 import com.tacmed.ai.ui.theme.LocalTacticalColors
 import com.tacmed.ai.ui.theme.TacMedTheme
+import kotlinx.coroutines.launch
 
 private enum class DrAiNavTab(
     val route: String,
@@ -76,10 +89,16 @@ private enum class DrAiNavTab(
     SETTINGS("settings", R.string.nav_settings, Icons.Rounded.Settings)
 }
 
+private enum class StartupDestination {
+    SPLASH,
+    ONBOARDING,
+    MAIN
+}
+
 /**
- * Main entry Activity for Dr. AI hosting the Figma-aligned Tactical Material 3 theme
- * and 4-tab floating liquid-glass Bottom Navigation Bar:
- * "Асистент", "Збережені", "Профіль", "Налаштування".
+ * Main entry Activity for Dr. AI orchestrating:
+ * Animated Splash Screen -> First-Launch Onboarding -> 4-tab floating liquid-glass scaffold
+ * (with on-demand Onboarding replay from Settings).
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -87,15 +106,66 @@ class MainActivity : ComponentActivity() {
         val appContainer = (application as TacMedApplication).container
 
         setContent {
-            val prefs by appContainer.userPreferencesRepository.preferencesFlow
-                .collectAsStateWithLifecycle(initialValue = UserPreferences())
+            val loadedPrefs by appContainer.userPreferencesRepository.preferencesFlow
+                .collectAsStateWithLifecycle(initialValue = null)
+            val effectivePrefs = loadedPrefs ?: UserPreferences()
 
             val viewModelFactory = remember(appContainer) {
                 TacMedViewModelFactory(appContainer)
             }
+            val scope = rememberCoroutineScope()
 
-            TacMedTheme(themeMode = prefs.themeMode) {
-                DrAiRootApp(viewModelFactory = viewModelFactory)
+            var splashFinished by rememberSaveable { mutableStateOf(false) }
+            var showOnboardingFromSettings by rememberSaveable { mutableStateOf(false) }
+
+            val destination = when {
+                !splashFinished || loadedPrefs == null -> StartupDestination.SPLASH
+                !effectivePrefs.hasCompletedOnboarding -> StartupDestination.ONBOARDING
+                else -> StartupDestination.MAIN
+            }
+
+            TacMedTheme(themeMode = effectivePrefs.themeMode) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    AnimatedContent(
+                        targetState = destination,
+                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                        label = "startup_root_transition"
+                    ) { stage ->
+                        when (stage) {
+                            StartupDestination.SPLASH -> SplashScreen(
+                                onSplashFinished = { splashFinished = true }
+                            )
+
+                            StartupDestination.ONBOARDING -> OnboardingScreen(
+                                onFinish = {
+                                    scope.launch {
+                                        appContainer.userPreferencesRepository
+                                            .setHasCompletedOnboarding(true)
+                                    }
+                                }
+                            )
+
+                            StartupDestination.MAIN -> DrAiRootApp(
+                                viewModelFactory = viewModelFactory,
+                                onOpenOnboarding = { showOnboardingFromSettings = true }
+                            )
+                        }
+                    }
+
+                    // Re-accessible onboarding overlay triggered from Settings ("Інструкція та можливості")
+                    BackHandler(enabled = showOnboardingFromSettings && destination == StartupDestination.MAIN) {
+                        showOnboardingFromSettings = false
+                    }
+                    AnimatedVisibility(
+                        visible = showOnboardingFromSettings && destination == StartupDestination.MAIN,
+                        enter = fadeIn(),
+                        exit = fadeOut()
+                    ) {
+                        OnboardingScreen(
+                            onFinish = { showOnboardingFromSettings = false }
+                        )
+                    }
+                }
             }
         }
     }
@@ -103,7 +173,8 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun DrAiRootApp(
-    viewModelFactory: TacMedViewModelFactory
+    viewModelFactory: TacMedViewModelFactory,
+    onOpenOnboarding: () -> Unit
 ) {
     val navController = rememberNavController()
     val tactical = LocalTacticalColors.current
@@ -169,7 +240,10 @@ private fun DrAiRootApp(
                     ProfileScreen(viewModel = profileViewModel)
                 }
                 composable(DrAiNavTab.SETTINGS.route) {
-                    SettingsScreen(viewModel = settingsViewModel)
+                    SettingsScreen(
+                        viewModel = settingsViewModel,
+                        onOpenOnboarding = onOpenOnboarding
+                    )
                 }
             }
         }

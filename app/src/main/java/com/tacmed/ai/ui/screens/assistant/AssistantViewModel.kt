@@ -3,7 +3,9 @@ package com.tacmed.ai.ui.screens.assistant
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.tacmed.ai.data.local.entity.CasualtyCardEntity
+import com.tacmed.ai.data.local.entity.ChatHistoryCodec
 import com.tacmed.ai.data.local.entity.MedicalProfileEntity
+import com.tacmed.ai.data.local.entity.SavedChatMessageDto
 import com.tacmed.ai.data.repository.TacMedRepository
 import com.tacmed.ai.domain.ai.DispatchTier
 import com.tacmed.ai.domain.ai.HybridTriageDispatcher
@@ -233,20 +235,34 @@ class AssistantViewModel(
             val nextPrompt = marchStateMachine.describeCurrentStage(next)
             val nextVerdict = safetyGatekeeper.evaluateProtocol(next)
 
-            // Dynamically reveal relevant inline widgets on the active (latest) AI card as M.A.R.C.H. progresses
+            // Dynamically reveal (or reset on new triage) inline widgets on the active AI card
+            val startedFreshTriage = event is MarchEvent.Reset ||
+                (current.clinicalState.currentStage == MarchStage.EVACUATION_CARD &&
+                    event is MarchEvent.AnswerBinary && event.answerYes)
+
             val latestAssistantId = current.messages.lastOrNull { !it.isUser }?.id
             val updatedMessages = if (latestAssistantId != null) {
                 current.messages.map { msg ->
                     if (msg.id == latestAssistantId) {
-                        msg.copy(
-                            showTourniquetWidget = msg.showTourniquetWidget ||
-                                nextPrompt.recommendedWidget == RecommendedWidget.TOURNIQUET_TIMER && next.hasMassiveHemorrhage == true,
-                            showCprWidget = msg.showCprWidget ||
-                                nextPrompt.recommendedWidget == RecommendedWidget.CPR_METRONOME,
-                            showPainAndMedicationWidget = msg.showPainAndMedicationWidget ||
-                                next.currentStage == MarchStage.PAIN_AND_MEDICATION ||
-                                next.currentStage == MarchStage.EVACUATION_CARD
-                        )
+                        if (startedFreshTriage) {
+                            msg.copy(
+                                showTourniquetWidget = false,
+                                showCprWidget = false,
+                                showPainAndMedicationWidget = false,
+                                isCasualtyCardSaved = false
+                            )
+                        } else {
+                            msg.copy(
+                                showTourniquetWidget = msg.showTourniquetWidget ||
+                                    (nextPrompt.recommendedWidget == RecommendedWidget.TOURNIQUET_TIMER &&
+                                        next.hasMassiveHemorrhage == true),
+                                showCprWidget = msg.showCprWidget ||
+                                    nextPrompt.recommendedWidget == RecommendedWidget.CPR_METRONOME,
+                                showPainAndMedicationWidget = msg.showPainAndMedicationWidget ||
+                                    next.currentStage == MarchStage.PAIN_AND_MEDICATION ||
+                                    next.currentStage == MarchStage.EVACUATION_CARD
+                            )
+                        }
                     } else {
                         msg
                     }
@@ -303,11 +319,30 @@ class AssistantViewModel(
                 }
             }.joinToString("\n")
 
+            val serializedHistory = ChatHistoryCodec.encode(
+                current.messages.map { msg ->
+                    SavedChatMessageDto(
+                        isUser = msg.isUser,
+                        textUk = msg.textUk,
+                        sourceQueryUk = msg.sourceQueryUk,
+                        tierName = msg.tier?.name,
+                        latencyMs = msg.latencyMs,
+                        protocolTitleUk = msg.protocolTitleUk,
+                        wasSafetyOverridden = msg.wasSafetyOverridden,
+                        showTourniquetWidget = msg.showTourniquetWidget,
+                        showCprWidget = msg.showCprWidget,
+                        showMarchAssessment = msg.showMarchAssessment,
+                        showPainAndMedicationWidget = msg.showPainAndMedicationWidget
+                    )
+                }
+            )
+
             val card = current.clinicalState.toCasualtyCardEntity(
                 casualtyName = current.activeProfile?.fullName ?: "Поранений (неідентифікований)",
                 mechanismOfInjury = mechanismSummary,
                 medicationsAdministered = permittedMeds,
-                notes = combinedNotes
+                notes = combinedNotes,
+                chatHistoryJson = serializedHistory
             )
             repository.saveCasualtyCard(card)
 
@@ -318,6 +353,92 @@ class AssistantViewModel(
                     }
                 )
             }
+        }
+    }
+
+    /**
+     * Restores a saved triage conversation from a DD Form 1380 card into the Assistant stream
+     * so the user can review the entire AI dialogue or continue asking follow-up questions.
+     */
+    fun loadSavedSession(card: CasualtyCardEntity) {
+        activeDispatchJob?.cancel()
+        val decoded = ChatHistoryCodec.decode(card.chatHistoryJson)
+
+        val restoredMessages = if (decoded.isNotEmpty()) {
+            decoded.mapIndexed { idx, dto ->
+                val isLastAssistant = !dto.isUser && idx == decoded.indexOfLast { !it.isUser }
+                TriageChatMessage(
+                    id = messageIdCounter.getAndIncrement(),
+                    isUser = dto.isUser,
+                    textUk = dto.textUk,
+                    sourceQueryUk = dto.sourceQueryUk,
+                    tier = dto.tierName?.let { name -> runCatching { DispatchTier.valueOf(name) }.getOrNull() },
+                    latencyMs = dto.latencyMs,
+                    protocolTitleUk = dto.protocolTitleUk,
+                    isStreaming = false,
+                    wasSafetyOverridden = dto.wasSafetyOverridden,
+                    showTourniquetWidget = dto.showTourniquetWidget,
+                    showCprWidget = dto.showCprWidget,
+                    showMarchAssessment = dto.showMarchAssessment,
+                    showPainAndMedicationWidget = dto.showPainAndMedicationWidget,
+                    showSaveCardAction = isLastAssistant,
+                    isCasualtyCardSaved = isLastAssistant
+                )
+            }
+        } else {
+            // Fallback for any saved card created before chat history persistence
+            listOf(
+                TriageChatMessage(
+                    id = messageIdCounter.getAndIncrement(),
+                    isUser = true,
+                    textUk = card.mechanismOfInjury
+                ),
+                TriageChatMessage(
+                    id = messageIdCounter.getAndIncrement(),
+                    isUser = false,
+                    textUk = buildString {
+                        append("Збережена картка пораненого ${card.battleRosterNumber} (${card.casualtyName})\n\n")
+                        append("• Етап M.A.R.C.H.: ${card.marchStageReached}\n")
+                        append("• Свідомість (AVPU): ${card.avpuLevel}\n")
+                        append("• Біль: ${card.painScore}/10\n")
+                        if (card.medicationsAdministered.isNotBlank()) {
+                            append("• Препарати: ${card.medicationsAdministered}\n")
+                        }
+                        if (card.notes.isNotBlank()) {
+                            append("\nЖурнал втручань:\n${card.notes}")
+                        }
+                    },
+                    protocolTitleUk = card.mechanismOfInjury,
+                    showSaveCardAction = true,
+                    isCasualtyCardSaved = true
+                )
+            )
+        }
+
+        val currentProfile = _uiState.value.activeProfile
+        val restoredClinical = CasualtyClinicalState(
+            hasMassiveHemorrhage = card.activeHemorrhage,
+            isBleedingControlled = card.tourniquetApplied || !card.activeHemorrhage,
+            tourniquetApplied = card.tourniquetApplied,
+            tourniquetLocation = card.tourniquetLocation,
+            tourniquetAppliedAtEpochMs = card.tourniquetAppliedAtEpochMs,
+            isConscious = card.avpuLevel.startsWith("A"),
+            hasPenetratingTorsoTrauma = card.penetratingTorsoTrauma,
+            chestSealApplied = card.chestSealApplied,
+            painScore = card.painScore,
+            cprCyclesCompleted = card.cprCyclesCompleted,
+            patientAllergies = currentProfile?.allergyList().orEmpty(),
+            patientDiagnoses = currentProfile?.diagnosisList().orEmpty()
+        )
+
+        _uiState.update { state ->
+            state.copy(
+                messages = restoredMessages,
+                clinicalState = restoredClinical,
+                stagePrompt = marchStateMachine.describeCurrentStage(restoredClinical),
+                gatekeeperVerdict = safetyGatekeeper.evaluateProtocol(restoredClinical),
+                isStreaming = false
+            )
         }
     }
 

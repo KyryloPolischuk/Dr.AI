@@ -95,8 +95,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
 
-    // On-Device LLM Runtime (MediaPipe GenAI)
-    implementation(libs.mediapipe.tasks.genai)
+    // On-Device Semantic Neural Network (ONNX Runtime Android)
+    implementation(libs.onnxruntime.android)
 
     // Testing
     testImplementation(libs.junit)

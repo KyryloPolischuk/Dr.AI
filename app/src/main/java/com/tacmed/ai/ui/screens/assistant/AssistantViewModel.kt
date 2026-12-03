@@ -236,22 +236,34 @@ class AssistantViewModel(
             ).collect { update ->
                 _uiState.update { state ->
                     val newClinical = update.updatedClinicalState
-                    val showTourniquet = update.recommendedWidget == RecommendedWidget.TOURNIQUET_TIMER ||
-                        update.triggeredClinicalEvent == ClinicalTrigger.MASSIVE_HEMORRHAGE
-                    val showCpr = update.recommendedWidget == RecommendedWidget.CPR_METRONOME ||
-                        update.triggeredClinicalEvent == ClinicalTrigger.NO_BREATHING_OR_PULSE
+                    val isOod = update.isOutOfDomain
 
-                    // Launch M.A.R.C.H. ONLY for trauma / bleeding / airway / breathing / shock — NEVER for everyday symptoms
-                    val showMarch = update.triggeredClinicalEvent != null ||
-                        (update.isTraumaContext && update.matchedProtocolId in TRAUMA_MARCH_PROTOCOL_IDS)
+                    val showTourniquet = !isOod && (
+                        update.recommendedWidget == RecommendedWidget.TOURNIQUET_TIMER ||
+                            update.triggeredClinicalEvent == ClinicalTrigger.MASSIVE_HEMORRHAGE
+                        )
+                    val showCpr = !isOod && (
+                        update.recommendedWidget == RecommendedWidget.CPR_METRONOME ||
+                            update.triggeredClinicalEvent == ClinicalTrigger.NO_BREATHING_OR_PULSE
+                        )
 
-                    // Contextual Medication Safety Gatekeeper UI: ONLY when meds asked, M.A.R.C.H. pain stage, or override fired
-                    val showMedSafety = explicitMedicationRequest ||
-                        update.wasSafetyOverridden ||
-                        newClinical.currentStage == MarchStage.PAIN_AND_MEDICATION
+                    // Launch M.A.R.C.H. ONLY for trauma / bleeding / airway / breathing / shock — NEVER for OOD or everyday symptoms
+                    val showMarch = !isOod && (
+                        update.triggeredClinicalEvent != null ||
+                            (update.isTraumaContext && update.matchedProtocolId in TRAUMA_MARCH_PROTOCOL_IDS)
+                        )
 
-                    val showPainSlider = (update.recommendedWidget == RecommendedWidget.PAIN_SLIDER && update.isTraumaContext) ||
-                        newClinical.currentStage == MarchStage.PAIN_AND_MEDICATION
+                    // Contextual Medication Safety Gatekeeper UI: ONLY when meds asked, M.A.R.C.H. pain stage, or override fired (never on OOD)
+                    val showMedSafety = !isOod && (
+                        explicitMedicationRequest ||
+                            update.wasSafetyOverridden ||
+                            newClinical.currentStage == MarchStage.PAIN_AND_MEDICATION
+                        )
+
+                    val showPainSlider = !isOod && (
+                        (update.recommendedWidget == RecommendedWidget.PAIN_SLIDER && update.isTraumaContext) ||
+                            newClinical.currentStage == MarchStage.PAIN_AND_MEDICATION
+                        )
 
                     val updatedMessages = state.messages.map { msg ->
                         if (msg.id == assistantMsgId) {
@@ -276,8 +288,8 @@ class AssistantViewModel(
                                 showMarchAssessment = showMarch,
                                 showMedicationSafety = showMedSafety,
                                 showPainSlider = showPainSlider,
-                                clarifyingWidget = if (update.isStreamingComplete) update.clarifyingWidget else null,
-                                showSaveCardAction = update.isStreamingComplete
+                                clarifyingWidget = if (!isOod && update.isStreamingComplete) update.clarifyingWidget else null,
+                                showSaveCardAction = !isOod && update.isStreamingComplete
                             )
                         } else {
                             msg
@@ -480,6 +492,7 @@ class AssistantViewModel(
      */
     fun loadSavedSession(card: CasualtyCardEntity) {
         activeDispatchJob?.cancel()
+        dispatcher.resetActiveProtocol()
         val decoded = ChatHistoryCodec.decode(card.chatHistoryJson)
 
         val restoredMessages = if (decoded.isNotEmpty()) {
@@ -578,6 +591,7 @@ class AssistantViewModel(
 
     fun resetConversation() {
         activeDispatchJob?.cancel()
+        dispatcher.resetActiveProtocol()
         _uiState.update { current ->
             val resetState = syncStateForContextMode(
                 state = marchStateMachine.reduce(current.clinicalState, MarchEvent.Reset)
@@ -636,7 +650,13 @@ class AssistantViewModel(
             "tccc_airway_management",
             "tccc_pneumothorax_chest_seal",
             "tccc_cpr_cardiac_arrest",
-            "tccc_hemorrhagic_shock"
+            "tccc_hemorrhagic_shock",
+            "tccc_abdominal_evisceration",
+            "tccc_traumatic_amputation",
+            "tccc_crush_syndrome",
+            "tccc_spinal_neck_injury",
+            "urgent_drowning_rescue",
+            "urgent_electric_shock"
         )
 
         private val MARCH_QUERY_REGEX = Regex(

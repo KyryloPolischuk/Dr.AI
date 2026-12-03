@@ -5,11 +5,11 @@ import com.tacmed.ai.data.local.TacMedDatabase
 import com.tacmed.ai.data.preferences.UserPreferencesRepository
 import com.tacmed.ai.data.repository.TacMedRepository
 import com.tacmed.ai.domain.ai.HybridTriageDispatcher
+import com.tacmed.ai.domain.ai.OnnxSemanticEngine
 import com.tacmed.ai.domain.ai.RagKnowledgeLoader
 import com.tacmed.ai.domain.ai.RagProtocolDocument
 import com.tacmed.ai.domain.ai.Tier1ReflexMatcher
 import com.tacmed.ai.domain.ai.Tier2VectorClassifier
-import com.tacmed.ai.domain.ai.Tier3LocalLlmEngine
 import com.tacmed.ai.domain.safety.MarchStateMachine
 import com.tacmed.ai.domain.safety.MedicationSafetyGatekeeper
 import com.tacmed.ai.notifications.ReminderScheduler
@@ -61,18 +61,16 @@ class AppContainer(context: Context) {
         Tier2VectorClassifier(documents = ragDocuments)
     }
 
-    val tier3LocalLlmEngine: Tier3LocalLlmEngine by lazy {
-        Tier3LocalLlmEngine(
-            context = appContext,
-            gatekeeper = medicationSafetyGatekeeper
-        )
+    val onnxSemanticEngine: OnnxSemanticEngine by lazy {
+        OnnxSemanticEngine(context = appContext)
     }
 
     val hybridTriageDispatcher: HybridTriageDispatcher by lazy {
         HybridTriageDispatcher(
             tier1Matcher = tier1ReflexMatcher,
             tier2Classifier = tier2VectorClassifier,
-            tier3LlmRuntime = tier3LocalLlmEngine,
+            semanticRuntime = onnxSemanticEngine,
+            documents = ragDocuments,
             marchStateMachine = marchStateMachine,
             safetyGatekeeper = medicationSafetyGatekeeper
         )

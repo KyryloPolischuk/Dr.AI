@@ -9,9 +9,9 @@ import com.tacmed.ai.data.preferences.AppThemeMode
 import com.tacmed.ai.data.preferences.UserPreferences
 import com.tacmed.ai.data.preferences.UserPreferencesRepository
 import com.tacmed.ai.data.repository.TacMedRepository
-import com.tacmed.ai.domain.ai.LocalLlmStatus
+import com.tacmed.ai.domain.ai.OnnxSemanticEngine
+import com.tacmed.ai.domain.ai.SemanticModelStatus
 import com.tacmed.ai.domain.ai.Tier2VectorClassifier
-import com.tacmed.ai.domain.ai.Tier3LocalLlmEngine
 import com.tacmed.ai.notifications.ReminderScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,7 +24,7 @@ import java.io.File
 
 data class SettingsUiState(
     val preferences: UserPreferences = UserPreferences(),
-    val llmStatus: LocalLlmStatus,
+    val semanticModelStatus: SemanticModelStatus,
     val indexedProtocolCount: Int,
     val isImportingModel: Boolean = false,
     val statusBannerUk: String? = null
@@ -35,12 +35,12 @@ class SettingsViewModel(
     private val repository: TacMedRepository,
     private val reminderScheduler: ReminderScheduler,
     private val tier2Classifier: Tier2VectorClassifier,
-    private val tier3LlmEngine: Tier3LocalLlmEngine
+    private val onnxSemanticEngine: OnnxSemanticEngine
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
         SettingsUiState(
-            llmStatus = tier3LlmEngine.resolveAndInspectModel(null),
+            semanticModelStatus = onnxSemanticEngine.resolveAndInspectModel(null),
             indexedProtocolCount = tier2Classifier.indexedProtocolCount()
         )
     )
@@ -49,11 +49,11 @@ class SettingsViewModel(
     init {
         viewModelScope.launch {
             userPreferencesRepository.preferencesFlow.collect { prefs ->
-                val modelStatus = tier3LlmEngine.resolveAndInspectModel(prefs.customLlmModelPath)
+                val modelStatus = onnxSemanticEngine.resolveAndInspectModel(prefs.customLlmModelPath)
                 _uiState.update {
                     it.copy(
                         preferences = prefs,
-                        llmStatus = modelStatus
+                        semanticModelStatus = modelStatus
                     )
                 }
             }
@@ -84,7 +84,7 @@ class SettingsViewModel(
     }
 
     /**
-     * Imports a local MediaPipe GenAI weight file (.task / .bin / .litertlm) via Android SAF
+     * Imports a local ONNX semantic model (`model_quantized.onnx`) via Android SAF
      * completely offline into app-private storage.
      */
     fun importModelFromUri(context: Context, uri: Uri) {
@@ -92,14 +92,14 @@ class SettingsViewModel(
             _uiState.update {
                 it.copy(
                     isImportingModel = true,
-                    statusBannerUk = "Копіювання локальної моделі в захищене сховище..."
+                    statusBannerUk = "Копіювання нейронної моделі ONNX в захищене сховище..."
                 )
             }
 
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val fileName = resolveDisplayName(context, uri) ?: "local_llm_model.task"
-                    val modelsDir = File(context.filesDir, Tier3LocalLlmEngine.MODELS_DIR_NAME).apply {
+                    val fileName = resolveDisplayName(context, uri) ?: OnnxSemanticEngine.DEFAULT_MODEL_FILENAME
+                    val modelsDir = File(context.filesDir, OnnxSemanticEngine.MODELS_DIR_NAME).apply {
                         mkdirs()
                     }
                     // Keep storage clean by removing older imported weight files
@@ -117,12 +117,12 @@ class SettingsViewModel(
             result.fold(
                 onSuccess = { copiedPath ->
                     userPreferencesRepository.setCustomLlmModelPath(copiedPath)
-                    val refreshed = tier3LlmEngine.resolveAndInspectModel(copiedPath)
+                    val refreshed = onnxSemanticEngine.resolveAndInspectModel(copiedPath)
                     _uiState.update {
                         it.copy(
                             isImportingModel = false,
-                            llmStatus = refreshed,
-                            statusBannerUk = "✅ Локальну модель успішно імпортовано офлайн: ${refreshed.activeModelName ?: copiedPath}"
+                            semanticModelStatus = refreshed,
+                            statusBannerUk = "✅ Нейронну модель ONNX успішно імпортовано офлайн: ${refreshed.activeModelName ?: copiedPath}"
                         )
                     }
                 },
@@ -141,17 +141,17 @@ class SettingsViewModel(
     fun clearImportedModel(context: Context) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
-                tier3LlmEngine.releaseModel()
-                File(context.filesDir, Tier3LocalLlmEngine.MODELS_DIR_NAME)
+                onnxSemanticEngine.releaseModel()
+                File(context.filesDir, OnnxSemanticEngine.MODELS_DIR_NAME)
                     .listFiles()
                     ?.forEach { it.delete() }
             }
             userPreferencesRepository.setCustomLlmModelPath(null)
-            val refreshed = tier3LlmEngine.resolveAndInspectModel(null)
+            val refreshed = onnxSemanticEngine.resolveAndInspectModel(null)
             _uiState.update {
                 it.copy(
-                    llmStatus = refreshed,
-                    statusBannerUk = "Локальну модель видалено — активовано офлайн RAG-синтез."
+                    semanticModelStatus = refreshed,
+                    statusBannerUk = "Модель ONNX видалено — активовано легкий офлайн TF-IDF пошук."
                 )
             }
         }

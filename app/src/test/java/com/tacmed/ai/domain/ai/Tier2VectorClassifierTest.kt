@@ -21,10 +21,12 @@ class Tier2VectorClassifierTest {
     }
 
     @Test
-    fun ragKnowledgeBase_loadsAll19UkrainianProtocols() {
-        assertEquals(19, documents.size)
-        assertEquals(19, classifier.indexedProtocolCount())
+    fun ragKnowledgeBase_loadsAtLeast60UkrainianProtocols() {
+        assertEquals(60, documents.size)
+        assertEquals(60, classifier.indexedProtocolCount())
         assertTrue(documents.all { it.titleUk.isNotBlank() && it.stepsUk.isNotEmpty() })
+        val withFlows = documents.count { it.clarificationFlow != null }
+        assertTrue("Expected interactive clarification flows in RAG KB", withFlows >= 20)
     }
 
     @Test

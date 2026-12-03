@@ -6,8 +6,6 @@ import com.tacmed.ai.domain.safety.MarchEvent
 import com.tacmed.ai.domain.safety.MarchStage
 import com.tacmed.ai.domain.safety.MarchStateMachine
 import com.tacmed.ai.domain.safety.MedicationSafetyGatekeeper
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -40,196 +38,93 @@ class ClarificationAndContextTest {
     }
 
     @Test
-    fun widgetTagParser_parsesChoiceWidgetAndStripsRawTagsFromDisplayedText() {
-        val raw = """
-            Оцініть супутні симптоми, щоб підібрати точний план дій.
-            1. Забезпечте спокій.
-            2. Пийте воду маленькими ковтками.
+    fun clarificationFlow_buildsChoiceAndSliderWidgetsAndMatchesBranchesCleanly() {
+        val feverDoc = documents.first { it.id == "urgent_high_fever" }
+        val sliderWidget = feverDoc.clarificationFlow!!.toWidgetSpec(feverDoc.id) as? ClarifyingWidgetSpec.ScaleSlider
+        assertNotNull("Expected ScaleSlider for high fever protocol", sliderWidget)
+        assertEquals(36.5f, sliderWidget!!.minValue, 0.01f)
+        assertEquals(41.0f, sliderWidget.maxValue, 0.01f)
+        assertEquals("°C", sliderWidget.unitUk)
 
-            [WIDGET_TITLE]: Що саме супроводжує біль у коліні?
-            [WIDGET_OPTIONS]: Набряк суглоба | Був удар або падіння | Біль при ходьбі | Підвищена температура
-        """.trimIndent()
+        val matchedHigh = feverDoc.clarificationFlow!!.matchBranch("39.8 °C")
+        assertNotNull(matchedHigh)
+        assertTrue(matchedHigh!!.second.urgencyWarningUk?.contains("103") == true)
 
-        val parsed = LlmWidgetTagParser.parse(raw)
+        val allergyDoc = documents.first { it.id == "urgent_allergic_reaction_anaphylaxis" }
+        val choiceWidget = allergyDoc.clarificationFlow!!.toWidgetSpec(allergyDoc.id) as? ClarifyingWidgetSpec.ChoiceQuiz
+        assertNotNull("Expected ChoiceQuiz for allergy/anaphylaxis protocol", choiceWidget)
+        assertEquals(2, choiceWidget!!.optionsUk.size)
 
-        assertFalse(parsed.cleanTextUk.contains("[WIDGET_TITLE]"))
-        assertFalse(parsed.cleanTextUk.contains("[WIDGET_OPTIONS]"))
-        assertTrue(parsed.cleanTextUk.contains("Забезпечте спокій."))
-
-        val choice = parsed.widget as? ClarifyingWidgetSpec.ChoiceQuiz
-        assertNotNull("Expected ChoiceQuiz widget", choice)
-        assertEquals("Що саме супроводжує біль у коліні?", choice!!.promptUk)
-        assertEquals(4, choice.optionsUk.size)
-        assertEquals("Набряк суглоба", choice.optionsUk[0])
-        assertTrue(choice.allowCustomInput)
+        val matchedAnaphylaxis = allergyDoc.clarificationFlow!!.matchBranch("Так, є набряк обличчя/горла або задишка")
+        assertNotNull(matchedAnaphylaxis)
+        assertTrue(matchedAnaphylaxis!!.second.stepsUk.any { it.contains("ЕпіПен") })
     }
 
     @Test
-    fun widgetTagParser_parsesSliderWidgetWithDecimalsAndUnit() {
-        val raw = """
-            Вкажіть поточну температуру тіла для точних рекомендацій.
-            [WIDGET_SLIDER]: Температура тіла | 36.0 | 41.0 | °C
-        """.trimIndent()
-
-        val parsed = LlmWidgetTagParser.parse(raw)
-
-        assertFalse(parsed.cleanTextUk.contains("[WIDGET_SLIDER]"))
-        val slider = parsed.widget as? ClarifyingWidgetSpec.ScaleSlider
-        assertNotNull("Expected ScaleSlider widget", slider)
-        assertEquals("Температура тіла", slider!!.promptUk)
-        assertEquals(36.0f, slider.minValue, 0.01f)
-        assertEquals(41.0f, slider.maxValue, 0.01f)
-        assertEquals(0.1f, slider.stepSize, 0.01f)
-        assertEquals(1, slider.decimals)
-        assertEquals("°C", slider.unitUk)
-    }
-
-    @Test
-    fun widgetTagParser_returnsNullWidgetWhenNoTagsPresentAndHidesPartialStreamingTags() {
-        val plain = "1. Прикладіть холод через тканину на 15 хвилин.\n2. Забезпечте спокій."
-        val parsed = LlmWidgetTagParser.parse(plain)
-        assertEquals(plain, parsed.cleanTextUk)
-        assertNull(parsed.widget)
-
-        val partialStream = "Ось перші кроки.\n[WIDGET_TIT"
-        assertEquals("Ось перші кроки.", LlmWidgetTagParser.stripForStreaming(partialStream))
-    }
-
-    @Test
-    fun multiTurnSliderReply_passesFullConversationHistoryToLlmWithoutHardcodedDefaults() = runTest {
-        var capturedHistory: List<ConversationTurn> = emptyList()
-        var capturedQuery = ""
-
-        val recordingLlm = object : LocalLlmRuntime {
-            override fun currentBackendMode(): InferenceBackendMode =
-                InferenceBackendMode.MEDIAPIPE_ON_DEVICE_LLM
-
-            override fun streamResponse(
-                queryUk: String,
-                ragContext: List<RagProtocolDocument>,
-                profile: MedicalProfileEntity?,
-                clinicalState: CasualtyClinicalState,
-                conversationHistory: List<ConversationTurn>
-            ): Flow<String> = flow {
-                capturedQuery = queryUk
-                capturedHistory = conversationHistory
-                emit("Для болю в коліні інтенсивністю $queryUk забезпечте спокій і холод на 15 хвилин.")
-            }
+    fun otherPersonMode_isolatesPersonalProfileWhileMyProfileIncludesAllergyNotes() = runTest {
+        val runtime = object : SemanticSearchRuntime {
+            override fun currentBackendMode(): InferenceBackendMode = InferenceBackendMode.ONNX_SEMANTIC_NEURAL
+            override fun isReady(): Boolean = true
+            override suspend fun search(queryUk: String, topK: Int): SemanticMatchResult = SemanticMatchResult(
+                bestProtocolId = "urgent_vomiting_nausea_poisoning",
+                bestMedicalScore = 0.88f,
+                bestNonMedicalAnchorId = "ood_greetings",
+                bestNonMedicalScore = 0.72f,
+                isOutOfDomain = false,
+                rankedProtocolScores = listOf("urgent_vomiting_nausea_poisoning" to 0.88f),
+                latencyMs = 6.0,
+                backendMode = InferenceBackendMode.ONNX_SEMANTIC_NEURAL
+            )
         }
 
         val dispatcher = HybridTriageDispatcher(
             tier1Matcher = Tier1ReflexMatcher(),
             tier2Classifier = Tier2VectorClassifier(documents),
-            tier3LlmRuntime = recordingLlm,
+            semanticRuntime = runtime,
+            documents = documents,
             marchStateMachine = fsm,
             safetyGatekeeper = gatekeeper
         )
 
-        val priorTurns = listOf(
-            ConversationTurn(isUser = true, textUk = "У мене болить ліве коліно після бігу"),
-            ConversationTurn(isUser = false, textUk = "Оцініть інтенсивність болю в коліні.")
-        )
-
-        val updates = dispatcher.dispatch(
-            queryUk = "5 / 10",
-            currentClinicalState = CasualtyClinicalState(),
-            medicalProfile = null,
-            conversationHistory = priorTurns,
-            forceLlmContextFollowUp = true
-        ).toList()
-
-        val finalUpdate = updates.last()
-        assertEquals(DispatchTier.TIER_3_LLM, finalUpdate.tier)
-        assertEquals("5 / 10", capturedQuery)
-        assertEquals(2, capturedHistory.size)
-        assertEquals("У мене болить ліве коліно після бігу", capturedHistory.first().textUk)
-        assertFalse(finalUpdate.safeTextUk.contains("головний біль", ignoreCase = true))
-        assertNull("No widget should render when LLM omits [WIDGET_*] tags", finalUpdate.clarifyingWidget)
-    }
-
-    @Test
-    fun llmDrivenClarifyingWidget_isParsedAndRenderedDynamicallyForAnySymptom() = runTest {
-        val dynamicLlm = object : LocalLlmRuntime {
-            override fun currentBackendMode(): InferenceBackendMode =
-                InferenceBackendMode.MEDIAPIPE_ON_DEVICE_LLM
-
-            override fun streamResponse(
-                queryUk: String,
-                ragContext: List<RagProtocolDocument>,
-                profile: MedicalProfileEntity?,
-                clinicalState: CasualtyClinicalState,
-                conversationHistory: List<ConversationTurn>
-            ): Flow<String> = flow {
-                emit("1. Утримайтесь від твердої їжі.\n")
-                emit("2. Пийте воду дрібними ковтками.\n")
-                emit("[WIDGET_TITLE]: Що ще турбує?\n")
-                emit("[WIDGET_OPTIONS]: Гарячка | Запаморочення | Біль у животі")
-            }
-        }
-
-        val dispatcher = HybridTriageDispatcher(
-            tier1Matcher = Tier1ReflexMatcher(),
-            tier2Classifier = Tier2VectorClassifier(documents),
-            tier3LlmRuntime = dynamicLlm,
-            marchStateMachine = fsm,
-            safetyGatekeeper = gatekeeper
-        )
-
-        val updates = dispatcher.dispatch(
-            queryUk = "у мене блювота",
-            currentClinicalState = CasualtyClinicalState(),
-            medicalProfile = null
-        ).toList()
-
-        val finalUpdate = updates.last()
-        assertEquals(DispatchTier.TIER_3_LLM, finalUpdate.tier)
-        assertFalse(finalUpdate.isTraumaContext)
-        assertFalse(finalUpdate.safeTextUk.contains("[WIDGET_"))
-        val widget = finalUpdate.clarifyingWidget as? ClarifyingWidgetSpec.ChoiceQuiz
-        assertNotNull(widget)
-        assertEquals("Що ще турбує?", widget!!.promptUk)
-        assertEquals(listOf("Гарячка", "Запаморочення", "Біль у животі"), widget.optionsUk)
-    }
-
-    @Test
-    fun otherPersonMode_isolatesPersonalProfileAndDoesNotAttachHardcodedWidgetsInFallback() = runTest {
-        val fallbackLlm = object : LocalLlmRuntime {
-            override fun currentBackendMode(): InferenceBackendMode =
-                InferenceBackendMode.GROUNDED_LOCAL_RAG_FALLBACK
-
-            override fun streamResponse(
-                queryUk: String,
-                ragContext: List<RagProtocolDocument>,
-                profile: MedicalProfileEntity?,
-                clinicalState: CasualtyClinicalState,
-                conversationHistory: List<ConversationTurn>
-            ): Flow<String> = flow {
-                emit("Опишіть симптоми детальніше.")
-            }
-        }
-
-        val dispatcher = HybridTriageDispatcher(
-            tier1Matcher = Tier1ReflexMatcher(),
-            tier2Classifier = Tier2VectorClassifier(documents),
-            tier3LlmRuntime = fallbackLlm,
-            marchStateMachine = fsm,
-            safetyGatekeeper = gatekeeper
-        )
-
-        val updates = dispatcher.dispatch(
-            queryUk = "у мене блювота",
+        // 1. "Інша особа" -> medicalProfile is null -> personal allergies MUST NOT leak
+        val otherPersonResult = dispatcher.dispatch(
+            queryUk = "у людини блювота і нудота",
             currentClinicalState = CasualtyClinicalState(
                 patientAllergies = listOf("Пеніцилін"),
                 patientDiagnoses = listOf("Цукровий діабет 1 типу")
             ),
-            medicalProfile = null // "Інша особа"
-        ).toList()
+            medicalProfile = null
+        ).toList().last()
 
-        val result = updates.last()
-        assertFalse(result.isTraumaContext)
-        assertTrue(result.updatedClinicalState.patientAllergies.isEmpty())
-        assertTrue(result.updatedClinicalState.patientDiagnoses.isEmpty())
-        assertNull("Fallback must NOT attach hardcoded clarifying widgets", result.clarifyingWidget)
+        assertFalse(otherPersonResult.isTraumaContext)
+        assertTrue(otherPersonResult.updatedClinicalState.patientAllergies.isEmpty())
+        assertTrue(otherPersonResult.updatedClinicalState.patientDiagnoses.isEmpty())
+        assertFalse(otherPersonResult.safeTextUk.contains("Пеніцилін"))
+
+        // 2. "Мій профіль" -> personal allergies & diagnoses ARE applied
+        dispatcher.resetActiveProtocol()
+        val myProfileResult = dispatcher.dispatch(
+            queryUk = "у мене блювота і нудота",
+            currentClinicalState = CasualtyClinicalState(),
+            medicalProfile = mockProfile
+        ).toList().last()
+
+        assertTrue(myProfileResult.updatedClinicalState.patientAllergies.isNotEmpty())
+        assertTrue(myProfileResult.safeTextUk.contains("Врахуйте дані вашого профілю"))
+    }
+
+    @Test
+    fun widgetTagParser_remainsBackwardCompatibleWithChoiceAndSliderTags() {
+        val raw = """
+            Ось перші кроки.
+            [WIDGET_SLIDER]: Температура тіла | 36.0 | 41.0 | °C
+        """.trimIndent()
+
+        val parsed = LlmWidgetTagParser.parse(raw)
+        assertEquals("Ось перші кроки.", parsed.cleanTextUk)
+        val slider = parsed.widget as? ClarifyingWidgetSpec.ScaleSlider
+        assertNotNull(slider)
+        assertEquals("°C", slider!!.unitUk)
     }
 
     @Test

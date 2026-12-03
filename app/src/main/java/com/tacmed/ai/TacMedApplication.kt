@@ -22,7 +22,7 @@ class TacMedApplication : Application() {
         super.onCreate()
         container = AppContainer(this)
         NotificationHelper.ensureChannelCreated(this)
-        // Pre-warm the on-device MediaPipe LLM in the background while the Splash Screen runs
-        container.tier3LocalLlmEngine.prewarmAsync(appScope)
+        // Pre-warm the on-device ONNX semantic neural network on Dispatchers.IO during splash screen
+        container.onnxSemanticEngine.prewarmAsync(appScope)
     }
 }

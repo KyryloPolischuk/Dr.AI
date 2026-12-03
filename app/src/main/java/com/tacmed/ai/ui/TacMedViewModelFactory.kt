@@ -34,7 +34,7 @@ class TacMedViewModelFactory(
             repository = container.repository,
             reminderScheduler = container.reminderScheduler,
             tier2Classifier = container.tier2VectorClassifier,
-            tier3LlmEngine = container.tier3LocalLlmEngine
+            onnxSemanticEngine = container.onnxSemanticEngine
         ) as T
 
         else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")

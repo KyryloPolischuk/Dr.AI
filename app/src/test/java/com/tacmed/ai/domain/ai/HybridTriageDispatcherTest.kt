@@ -8,11 +8,10 @@ import com.tacmed.ai.domain.safety.MarchStateMachine
 import com.tacmed.ai.domain.safety.MedicationSafetyGatekeeper
 import com.tacmed.ai.domain.safety.RecommendedWidget
 import com.tacmed.ai.notifications.ReminderScheduler
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -49,7 +48,8 @@ class HybridTriageDispatcherTest {
         val dispatcher = HybridTriageDispatcher(
             tier1Matcher = tier1,
             tier2Classifier = tier2,
-            tier3LlmRuntime = FakeStreamingLlmRuntime(listOf("Не повинно викликатися")),
+            semanticRuntime = FallbackSemanticRuntime(),
+            documents = documents,
             marchStateMachine = fsm,
             safetyGatekeeper = gatekeeper
         )
@@ -68,15 +68,17 @@ class HybridTriageDispatcherTest {
         assertEquals(RecommendedWidget.TOURNIQUET_TIMER, result.recommendedWidget)
         assertEquals(MarchStage.MASSIVE_HEMORRHAGE, result.updatedClinicalState.currentStage)
         assertEquals(true, result.updatedClinicalState.hasMassiveHemorrhage)
+        assertFalse(result.isOutOfDomain)
         assertTrue(result.isStreamingComplete)
     }
 
     @Test
-    fun tier2Dispatch_resolvesVectorProtocolMatchWithoutInvokingLlm() = runTest {
+    fun tfidfFallback_resolvesConfidentProtocolMatchWhenOnnxModelNotInstalled() = runTest {
         val dispatcher = HybridTriageDispatcher(
             tier1Matcher = tier1,
             tier2Classifier = tier2,
-            tier3LlmRuntime = FakeStreamingLlmRuntime(listOf("Не повинно викликатися")),
+            semanticRuntime = FallbackSemanticRuntime(),
+            documents = documents,
             marchStateMachine = fsm,
             safetyGatekeeper = gatekeeper
         )
@@ -94,26 +96,45 @@ class HybridTriageDispatcherTest {
         assertEquals(1, updates.size)
         val result = updates.single()
         assertEquals(DispatchTier.TIER_2_VECTOR, result.tier)
+        assertEquals(InferenceBackendMode.TFIDF_FALLBACK, result.backendMode)
+        assertEquals("tccc_burns_management", result.matchedProtocolId)
         assertTrue(result.matchedProtocolTitleUk?.contains("опіки", ignoreCase = true) == true)
         assertTrue((result.confidenceScore ?: 0.0) >= Tier2VectorClassifier.DEFAULT_MATCH_THRESHOLD)
+        assertFalse(result.isOutOfDomain)
         assertTrue(result.isStreamingComplete)
     }
 
     @Test
-    fun tier3Dispatch_streamsTokensAndSafetyGatekeeperOverridesUnsafeNsaidHallucination() = runTest {
-        // Simulate an on-device LLM erroneously recommending Ibuprofen and Aspirin during hemorrhage
-        val rogueLlm = FakeStreamingLlmRuntime(
-            tokens = listOf(
-                "Спробуйте дати пораненому ",
-                "Ібупрофен 400 мг ",
-                "та Аспірин ",
-                "для зменшення болю."
+    fun semanticMatch_safetyGatekeeperOverridesUnsafeNsaidDuringBleeding() = runTest {
+        // Inject a synthetic protocol whose text suggests unsafe NSAIDs during active hemorrhage
+        val unsafeDoc = RagProtocolDocument(
+            id = "test_unsafe_analgesia_doc",
+            category = "COMBAT_TRAUMA",
+            marchStage = "PAIN_AND_MEDICATION",
+            titleUk = "Знеболення при пораненні",
+            keywordsUk = listOf("знеболення"),
+            summaryUk = "Дайте пораненому Ібупрофен 400 мг та Аспірин для зменшення болю.",
+            stepsUk = listOf("1. Дайте Ібупрофен."),
+            contraindicationsUk = ""
+        )
+        val allDocs = documents + unsafeDoc
+        val fixedRuntime = FakeSemanticRuntime(
+            result = SemanticMatchResult(
+                bestProtocolId = "test_unsafe_analgesia_doc",
+                bestMedicalScore = 0.91f,
+                bestNonMedicalAnchorId = "ood_greetings",
+                bestNonMedicalScore = 0.72f,
+                isOutOfDomain = false,
+                rankedProtocolScores = listOf("test_unsafe_analgesia_doc" to 0.91f),
+                latencyMs = 8.4,
+                backendMode = InferenceBackendMode.ONNX_SEMANTIC_NEURAL
             )
         )
         val dispatcher = HybridTriageDispatcher(
             tier1Matcher = tier1,
-            tier2Classifier = tier2,
-            tier3LlmRuntime = rogueLlm,
+            tier2Classifier = Tier2VectorClassifier(allDocs),
+            semanticRuntime = fixedRuntime,
+            documents = allDocs,
             marchStateMachine = fsm,
             safetyGatekeeper = gatekeeper
         )
@@ -125,16 +146,15 @@ class HybridTriageDispatcherTest {
         )
 
         val updates = dispatcher.dispatch(
-            queryUk = "незвична ломота в суглобах та легка втома після сну",
+            queryUk = "поранення з сильним болем, які ліки дати?",
             currentClinicalState = bleedingState,
             medicalProfile = mockProfile
         ).toList()
 
-        assertTrue(updates.size >= 2)
         val finalUpdate = updates.last()
-        assertEquals(DispatchTier.TIER_3_LLM, finalUpdate.tier)
+        assertEquals(DispatchTier.TIER_3_SEMANTIC, finalUpdate.tier)
         assertTrue(finalUpdate.isStreamingComplete)
-        assertTrue("Gatekeeper MUST override unsafe LLM NSAID recommendation", finalUpdate.wasSafetyOverridden)
+        assertTrue("Gatekeeper MUST override unsafe NSAID recommendation", finalUpdate.wasSafetyOverridden)
         assertTrue(finalUpdate.safeTextUk.contains("БЛОКУВАННЯ БЕЗПЕКИ"))
         assertTrue(finalUpdate.detectedUnsafeTerms.any { it.contains("Ібупрофен", ignoreCase = true) })
         assertTrue(finalUpdate.detectedUnsafeTerms.any { it.contains("Аспірин", ignoreCase = true) })
@@ -146,17 +166,14 @@ class HybridTriageDispatcherTest {
         val zone = ZoneId.of("Europe/Kyiv")
         val now = ZonedDateTime.of(2026, 11, 30, 10, 0, 0, 0, zone)
 
-        // 13:00 is later today -> should schedule for 2026-11-30 13:00 (3 hours later)
         val todayTriggerMs = ReminderScheduler.computeNextTriggerEpochMs(hour = 13, minute = 0, now = now)
         val expectedTodayMs = now.plusHours(3).toInstant().toEpochMilli()
         assertEquals(expectedTodayMs, todayTriggerMs)
 
-        // 08:00 already passed today -> should roll over to 2026-12-01 08:00 (22 hours later)
         val tomorrowTriggerMs = ReminderScheduler.computeNextTriggerEpochMs(hour = 8, minute = 0, now = now)
         val expectedTomorrowMs = now.plusHours(22).toInstant().toEpochMilli()
         assertEquals(expectedTomorrowMs, tomorrowTriggerMs)
 
-        // forceNextDay = true for 13:00 -> should schedule for tomorrow 13:00 (27 hours later)
         val forcedNextDayMs = ReminderScheduler.computeNextTriggerEpochMs(
             hour = 13,
             minute = 0,
@@ -166,20 +183,17 @@ class HybridTriageDispatcherTest {
         assertEquals(now.plusHours(27).toInstant().toEpochMilli(), forcedNextDayMs)
     }
 
-    private class FakeStreamingLlmRuntime(
-        private val tokens: List<String>
-    ) : LocalLlmRuntime {
-        override fun currentBackendMode(): InferenceBackendMode =
-            InferenceBackendMode.MEDIAPIPE_ON_DEVICE_LLM
+    private class FallbackSemanticRuntime : SemanticSearchRuntime {
+        override fun currentBackendMode(): InferenceBackendMode = InferenceBackendMode.TFIDF_FALLBACK
+        override fun isReady(): Boolean = false
+        override suspend fun search(queryUk: String, topK: Int): SemanticMatchResult? = null
+    }
 
-        override fun streamResponse(
-            queryUk: String,
-            ragContext: List<RagProtocolDocument>,
-            profile: MedicalProfileEntity?,
-            clinicalState: CasualtyClinicalState,
-            conversationHistory: List<ConversationTurn>
-        ): Flow<String> = flow {
-            tokens.forEach { emit(it) }
-        }
+    private class FakeSemanticRuntime(
+        private val result: SemanticMatchResult?
+    ) : SemanticSearchRuntime {
+        override fun currentBackendMode(): InferenceBackendMode = InferenceBackendMode.ONNX_SEMANTIC_NEURAL
+        override fun isReady(): Boolean = result != null
+        override suspend fun search(queryUk: String, topK: Int): SemanticMatchResult? = result
     }
 }

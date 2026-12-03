@@ -17,7 +17,9 @@ app/build/
 *.aab
 *.ap_
 *.dex
-# Large local on-device LLM model weights (sideloaded/bundled outside git)
+# Large local on-device AI/ONNX model weights (sideloaded/bundled outside git)
+local_models/
+*.onnx
 *.bin
 *.task
 *.litertlm

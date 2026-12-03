@@ -1,10 +1,13 @@
 package com.tacmed.ai.domain.ai
 
 import android.content.Context
+import android.util.Log
 import com.google.mediapipe.tasks.genai.llminference.LlmInference
+import com.google.mediapipe.tasks.genai.llminference.LlmInferenceSession
 import com.tacmed.ai.data.local.entity.MedicalProfileEntity
 import com.tacmed.ai.domain.safety.CasualtyClinicalState
 import com.tacmed.ai.domain.safety.MedicationSafetyGatekeeper
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
@@ -12,6 +15,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
 import java.io.File
 
 /**
@@ -127,7 +131,8 @@ class Tier3LocalLlmEngine(
                 ragContext = ragContext,
                 profile = profile,
                 clinicalState = clinicalState,
-                conversationHistory = conversationHistory
+                conversationHistory = conversationHistory,
+                modelFileName = modelFile.name
             )
             return streamFromMediaPipe(modelFile, promptUk)
         }
@@ -139,6 +144,30 @@ class Tier3LocalLlmEngine(
         )
     }
 
+    /**
+     * Asynchronously pre-warms the on-device MediaPipe LLM on [Dispatchers.IO] during app startup
+     * (Splash Screen / Application init) so the model is already loaded in RAM before the first query.
+     */
+    fun prewarmAsync(scope: CoroutineScope) {
+        scope.launch(Dispatchers.IO) {
+            val modelFile = findValidModelFile(activeModelPath)
+            if (modelFile == null) {
+                logDebug("Pre-warm skipped: no local .task/.bin model file found.")
+                return@launch
+            }
+            val startMs = System.currentTimeMillis()
+            logDebug("Pre-warming local LLM on CPU: ${modelFile.name} (${formatSizeMb(modelFile.length())})")
+            runCatching {
+                getOrCreateInference(modelFile)
+            }.onSuccess {
+                val elapsedMs = System.currentTimeMillis() - startMs
+                logDebug("Pre-warm finished (${modelFile.name}) in ${elapsedMs} ms.")
+            }.onFailure { error ->
+                logDebug("Pre-warm failed (${modelFile.name}): ${error.localizedMessage}")
+            }
+        }
+    }
+
     fun releaseModel() {
         synchronized(modelLock) {
             runCatching { llmInference?.close() }
@@ -148,24 +177,82 @@ class Tier3LocalLlmEngine(
     }
 
     private fun streamFromMediaPipe(modelFile: File, promptUk: String): Flow<String> = callbackFlow {
+        var session: LlmInferenceSession? = null
+        val accumulated = StringBuilder()
+        var stoppedByGuard = false
+        var pendingBackslash = false
+
         try {
             val engine = getOrCreateInference(modelFile)
-            engine.generateResponseAsync(promptUk) { partialResult, done ->
-                if (!partialResult.isNullOrEmpty()) {
-                    trySend(partialResult)
+            val sessionOptions = LlmInferenceSession.LlmInferenceSessionOptions.builder()
+                .setTemperature(0.4f)
+                .setTopK(40)
+                .setTopP(0.9f)
+                .build()
+            session = LlmInferenceSession.createFromOptions(engine, sessionOptions)
+            val templateLabel = if (isQwenModelName(modelFile.name)) "Qwen ChatML" else "Plain/Gemma"
+            logDebug("Sending $templateLabel prompt (${promptUk.length} chars) to ${modelFile.name}:\n$promptUk")
+            session.addQueryChunk(promptUk)
+
+            session.generateResponseAsync { partialResult, done ->
+                if (!stoppedByGuard && !partialResult.isNullOrEmpty()) {
+                    var rawPiece = if (pendingBackslash) {
+                        pendingBackslash = false
+                        "\\$partialResult"
+                    } else {
+                        partialResult
+                    }
+
+                    // Hold a trailing '\' until the next chunk so split "\\n" sequences decode cleanly
+                    if (!done && rawPiece.endsWith("\\") && !rawPiece.endsWith("\\\\")) {
+                        pendingBackslash = true
+                        rawPiece = rawPiece.dropLast(1)
+                    }
+
+                    val hitStopToken = rawPiece.contains("<|im_end|>") || rawPiece.contains("<|endoftext|>")
+                    val cleanedChunk = cleanModelOutputChunk(rawPiece)
+                    if (cleanedChunk.isNotEmpty()) {
+                        val candidateText = accumulated.toString() + cleanedChunk
+                        if (detectRepetitionLoop(candidateText)) {
+                            stoppedByGuard = true
+                            logDebug(
+                                "Repetition loop detected (3+ word sequence x5). " +
+                                    "Preserving valid text (${accumulated.length} chars): $accumulated"
+                            )
+                            close()
+                            return@generateResponseAsync
+                        }
+                        accumulated.append(cleanedChunk)
+                        trySend(cleanedChunk)
+                    }
+                    if (hitStopToken) {
+                        stoppedByGuard = true
+                        logDebug("Stop token received (${accumulated.length} chars): $accumulated")
+                        close()
+                        return@generateResponseAsync
+                    }
                 }
                 if (done) {
+                    if (pendingBackslash && !stoppedByGuard) {
+                        pendingBackslash = false
+                        accumulated.append("\\")
+                        trySend("\\")
+                    }
+                    logDebug("Raw LLM output (${accumulated.length} chars): $accumulated")
                     close()
                 }
             }
         } catch (e: Exception) {
+            logDebug("MediaPipe inference error (${modelFile.name}): ${e.localizedMessage}")
             trySend(
                 "Не вдалося запустити локальну модель (${modelFile.name}): ${e.localizedMessage ?: "помилка ініціалізації"}. " +
                     "Опишіть ключові симптоми ще раз або скористайтеся екстреними підказками."
             )
             close()
         }
-        awaitClose { /* MediaPipe native callback terminates on done=true */ }
+        awaitClose {
+            runCatching { session?.close() }
+        }
     }.flowOn(Dispatchers.IO)
 
     private fun getOrCreateInference(modelFile: File): LlmInference {
@@ -175,10 +262,12 @@ class Tier3LocalLlmEngine(
                 return existing
             }
             runCatching { existing?.close() }
+            // LiteRT CPU backend with maxTokens=1024 (counts both Cyrillic prompt + output tokens)
             val options = LlmInference.LlmInferenceOptions.builder()
                 .setModelPath(modelFile.absolutePath)
-                .setMaxTokens(1024)
-                .setMaxTopK(32)
+                .setMaxTokens(MAX_TOTAL_TOKENS)
+                .setMaxTopK(40)
+                .setPreferredBackend(LlmInference.Backend.CPU)
                 .build()
             val created = LlmInference.createFromOptions(context.applicationContext, options)
             llmInference = created
@@ -251,81 +340,133 @@ class Tier3LocalLlmEngine(
     }
 
     /**
-     * Builds the universal Ukrainian clinical prompt fed to the on-device MediaPipe LLM:
-     * (a) Strict Ukrainian medical persona + universal [WIDGET_*] structured tag instructions,
-     * (b) Active patient context ("Інша особа" vs "Мій профіль"),
-     * (c) Recent multi-turn conversation history (last 6 turns),
-     * (d) Top-2 retrieved Ukrainian RAG chunks from tccc_knowledge_uk.json.
+     * Auto-detects the model family from [modelFileName]:
+     * - Qwen (filename contains "qwen", case-insensitive): wraps in official Qwen ChatML
+     *   (`<|im_start|>system ... <|im_end|><|im_start|>user ... <|im_end|><|im_start|>assistant`).
+     * - Gemma / other `.task` bundles: sends a clean plain-text prompt (since Gemma `.task`
+     *   applies its own internal turn template).
      */
     internal fun buildUkrainianSystemPrompt(
         queryUk: String,
         ragContext: List<RagProtocolDocument>,
         profile: MedicalProfileEntity?,
         clinicalState: CasualtyClinicalState,
-        conversationHistory: List<ConversationTurn> = emptyList()
-    ): String = buildString {
-        appendLine("Ти — Dr. AI, спокійний і точний офлайн-асистент тактичної та невідкладної медицини.")
-        appendLine("СУВОРІ ПРАВИЛА ВІДПОВІДІ:")
-        appendLine("1. Відповідай ВИКЛЮЧНО природною українською мовою: коротка оцінка стану → чіткі пронумеровані кроки дій.")
-        appendLine("2. Не пиши технічних заголовків, не згадуй RAG, рівні диспетчера чи назву моделі.")
-        appendLine("3. НІКОЛИ не рекомендуй НПЗЗ (Ібупрофен, Аспірин, Кеторолак) при кровотечі або підозрі на неї.")
-        appendLine("4. Пероральні ліки CWMP/IFAK (Парацетамол, Мелоксикам) допустимі ЛИШЕ якщо людина у свідомості та без проникаючого поранення тулуба.")
-        appendLine("5. Не нав'язуй бойовий протокол M.A.R.C.H. для звичайних нетравматичних скарг, якщо немає травми, кровотечі, шоку чи втрати свідомості.")
-        appendLine()
-        appendLine("ПРАВИЛО ІНТЕРАКТИВНИХ ВІДЖЕТІВ УТОЧНЕННЯ:")
-        appendLine("Якщо для точного плану дій потрібно уточнити інформацію щодо конкретної скарги користувача, додай у САМОМУ КІНЦІ відповіді ОДИН із двох блоків:")
-        appendLine("• Для вибору з 3–4 клінічно релевантних варіантів:")
-        appendLine("[WIDGET_TITLE]: <коротке уточнювальне питання українською>")
-        appendLine("[WIDGET_OPTIONS]: <Варіант 1> | <Варіант 2> | <Варіант 3> | <Варіант 4>")
-        appendLine("• Або для числової шкали (наприклад, температура чи сила болю):")
-        appendLine("[WIDGET_SLIDER]: <назва шкали українською> | <мін> | <макс> | <одиниця>")
-        appendLine("Коли інформації вже достатньо для чіткого покрокового плану першої допомоги — НЕ додавай жодних тегів [WIDGET_*].")
-        appendLine()
+        conversationHistory: List<ConversationTurn> = emptyList(),
+        modelFileName: String = ""
+    ): String {
+        val systemInstruction = buildString {
+            appendLine("Ти — Dr. AI, асистент першої допомоги. Відповідай ТІЛЬКИ українською: коротка оцінка і 3 чіткі кроки дій.")
+            appendLine("Пиши звичайним текстом без зірочок Markdown (ніколи не використовуй ** для жирного шрифту).")
+            appendLine("Не рекомендуй НПЗЗ (Ібупрофен, Аспірин) при кровотечі.")
+            appendLine("Якщо потрібне уточнення, у кінці додай [WIDGET_TITLE]: <питання> і [WIDGET_OPTIONS]: <А> | <Б> | <В> (або [WIDGET_SLIDER]: <назва> | <мін> | <макс> | <од>).")
+            append("Коли даних достатньо — не додавай [WIDGET_*].")
+        }
 
-        // (b) Active Patient Context ("Інша особа" vs "Мій профіль")
-        if (profile != null) {
-            appendLine("Контекст пацієнта: МІЙ ПРОФІЛЬ (${profile.fullName}, ${profile.age} р.).")
-            if (profile.allergies.isNotBlank()) {
-                appendLine("- Алергії: ${profile.allergies}")
+        val userPayload = buildString {
+            if (profile != null) {
+                val details = buildList {
+                    if (profile.allergies.isNotBlank()) add("алергії: ${profile.allergies}")
+                    if (profile.specialDiagnoses.isNotBlank()) add("діагнози: ${profile.specialDiagnoses}")
+                }
+                if (details.isNotEmpty()) {
+                    appendLine("Профіль: ${details.joinToString("; ")}.")
+                }
             }
-            if (profile.specialDiagnoses.isNotBlank()) {
-                appendLine("- Особливі діагнози: ${profile.specialDiagnoses}")
+
+            if (clinicalState.hasMassiveHemorrhage == true || clinicalState.hasPenetratingTorsoTrauma == true) {
+                appendLine("Стан: кровотеча=${formatTriStateUk(clinicalState.hasMassiveHemorrhage)}, травма тулуба=${formatTriStateUk(clinicalState.hasPenetratingTorsoTrauma)}.")
             }
-            appendLine("Згадуй дані профілю лише тоді, коли це клінічно важливо для поточного звернення.")
+
+            // Compact top RAG hint so input tokens leave generous room for streaming inside maxTokens=1024
+            ragContext.firstOrNull()?.let { doc ->
+                appendLine("Довідка: ${doc.titleUk} — ${doc.summaryUk.take(MAX_RAG_SNIPPET_CHARS)}")
+            }
+
+            val recentHistory = conversationHistory.takeLast(MAX_HISTORY_TURNS)
+            if (recentHistory.isNotEmpty()) {
+                appendLine("Діалог:")
+                recentHistory.forEach { turn ->
+                    val speaker = if (turn.isUser) "Пацієнт" else "Dr. AI"
+                    appendLine("$speaker: ${turn.textUk.take(MAX_TURN_CHARS)}")
+                }
+            }
+
+            append("Запит: ").append(queryUk.trim())
+        }
+
+        return if (isQwenModelName(modelFileName)) {
+            buildString {
+                appendLine("<|im_start|>system")
+                appendLine(systemInstruction)
+                appendLine("<|im_end|>")
+                appendLine("<|im_start|>user")
+                appendLine(userPayload)
+                appendLine("<|im_end|>")
+                append("<|im_start|>assistant\n")
+            }
         } else {
-            appendLine("Контекст пацієнта: ІНША ОСОБА (не використовуй особисті дані власника телефона).")
-        }
-
-        if (clinicalState.hasMassiveHemorrhage == true ||
-            clinicalState.hasPenetratingTorsoTrauma == true ||
-            clinicalState.isConscious == false
-        ) {
-            appendLine("Активні критичні прапорці: кровотеча=${formatTriStateUk(clinicalState.hasMassiveHemorrhage)}, свідомість=${formatTriStateUk(clinicalState.isConscious)}, проникаюча травма тулуба=${formatTriStateUk(clinicalState.hasPenetratingTorsoTrauma)}.")
-        }
-
-        // (d) Top-2 retrieved Ukrainian RAG chunks
-        if (ragContext.isNotEmpty()) {
-            appendLine()
-            appendLine("Релевантні протоколи з локальної бази знань:")
-            ragContext.take(2).forEach { doc ->
-                appendLine("• ${doc.titleUk}: ${doc.summaryUk} Кроки: ${doc.stepsUk.joinToString(" ")} Важливо: ${doc.contraindicationsUk}")
+            buildString {
+                appendLine(systemInstruction)
+                append(userPayload)
             }
         }
+    }
 
-        // (c) Recent Conversation History (last 6 turns)
-        val recentHistory = conversationHistory.takeLast(MAX_HISTORY_TURNS)
-        if (recentHistory.isNotEmpty()) {
-            appendLine()
-            appendLine("Попередній діалог:")
-            recentHistory.forEach { turn ->
-                val speaker = if (turn.isUser) "Користувач" else "Dr. AI"
-                appendLine("$speaker: ${turn.textUk.take(MAX_TURN_CHARS)}")
+    internal fun isQwenModelName(fileName: String): Boolean =
+        fileName.contains("qwen", ignoreCase = true)
+
+    /**
+     * Cleans raw MediaPipe/BPE output artifacts before displaying in UI:
+     * - Strips special control tags (`<|im_end|>`, `<|endoftext|>`, `<|im_start|>`, `<end_of_turn>`)
+     * - Converts literal `"\\n"` sequences and BPE newline marker `"Ċ"` to actual newlines `"\n"`
+     * - Replaces stray BPE space marker `"Ġ"` with `" "`
+     * - Strips Unicode replacement glyphs (``), C1 controls, and broken UTF-8/BPE mojibake sequences
+     */
+    internal fun cleanModelOutputChunk(rawChunk: String): String {
+        if (rawChunk.isEmpty()) return ""
+        return rawChunk
+            .replace("<|im_end|>", "")
+            .replace("<|endoftext|>", "")
+            .replace("<|im_start|>", "")
+            .replace("<end_of_turn>", "")
+            .replace("\\n", "\n")
+            .replace("Ġ", " ")
+            .replace("Ċ", "\n")
+            .replace("\uFFFD", "")
+            .replace(MOJIBAKE_SEQUENCE_REGEX, "")
+            .replace(STRAY_BPE_ARTIFACT_REGEX, "")
+    }
+
+    /**
+     * Conservative repetition guard: triggers ONLY when the exact same 3+ word sequence
+     * repeats 5 or more consecutive times, preserving all valid text emitted before the loop.
+     */
+    internal fun detectRepetitionLoop(text: String): Boolean {
+        val words = text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (words.size < MIN_REPEAT_NGRAM_WORDS * MIN_CONSECUTIVE_REPEATS) return false
+        for (ngramSize in MIN_REPEAT_NGRAM_WORDS..MAX_REPEAT_NGRAM_WORDS) {
+            val window = ngramSize * MIN_CONSECUTIVE_REPEATS
+            if (words.size < window) continue
+            val start = words.size - window
+            val pattern = words.subList(start, start + ngramSize).map { it.lowercase() }
+            var repeated = true
+            for (rep in 1 until MIN_CONSECUTIVE_REPEATS) {
+                val offset = start + rep * ngramSize
+                for (i in 0 until ngramSize) {
+                    if (words[offset + i].lowercase() != pattern[i]) {
+                        repeated = false
+                        break
+                    }
+                }
+                if (!repeated) break
             }
+            if (repeated) return true
         }
+        return false
+    }
 
-        appendLine()
-        appendLine("Поточне повідомлення користувача: $queryUk")
-        append("Відповідь Dr. AI українською:")
+    private fun logDebug(message: String) {
+        runCatching { Log.d(LOG_TAG, message) }
     }
 
     private fun ensureModelsDirectories() {
@@ -374,8 +515,18 @@ class Tier3LocalLlmEngine(
 
     companion object {
         const val MODELS_DIR_NAME = "models"
-        private const val MAX_HISTORY_TURNS = 6
-        private const val MAX_TURN_CHARS = 380
+        private const val LOG_TAG = "DrAI_LLM"
+        private const val MAX_TOTAL_TOKENS = 1024
+        private const val MAX_RAG_SNIPPET_CHARS = 100
+        private const val MAX_HISTORY_TURNS = 2
+        private const val MAX_TURN_CHARS = 90
+        private const val MIN_REPEAT_NGRAM_WORDS = 3
+        private const val MAX_REPEAT_NGRAM_WORDS = 5
+        private const val MIN_CONSECUTIVE_REPEATS = 5
         private val SUPPORTED_EXTENSIONS = listOf(".task", ".bin", ".litertlm")
+        // Matches broken UTF-8 decoded as Latin-1/Windows-1252 mojibake sequences (e.g. "Ð°", "Ñ‚", "â€")
+        private val MOJIBAKE_SEQUENCE_REGEX = Regex("[ÐÑÂÃÄÅÆÇÈÉÊËÌÍÎÏâ][\u0080-\u00BF\u0100-\u024F€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ¡-¿]+")
+        // Matches C1 control characters and GPT-2 byte-level BPE Latin-Extended artifacts (outside Ukrainian Cyrillic)
+        private val STRAY_BPE_ARTIFACT_REGEX = Regex("[\u0080-\u009F\u0100-\u017F]")
     }
 }

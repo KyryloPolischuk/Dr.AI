@@ -255,8 +255,14 @@ class AssistantViewModel(
 
                     val updatedMessages = state.messages.map { msg ->
                         if (msg.id == assistantMsgId) {
+                            // Keep placeholder text until the first real streamed token arrives, then render tokens live
+                            val displayedTextUk = if (!update.isStreamingComplete && update.safeTextUk.isBlank()) {
+                                msg.textUk
+                            } else {
+                                update.safeTextUk
+                            }
                             msg.copy(
-                                textUk = update.safeTextUk,
+                                textUk = displayedTextUk,
                                 sourceQueryUk = queryUk,
                                 tier = update.tier,
                                 backendMode = update.backendMode,

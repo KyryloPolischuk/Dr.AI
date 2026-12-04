@@ -68,12 +68,14 @@ class OnnxSemanticEngineTest {
     }
 
     @Test
-    fun protocolEmbeddingsAsset_hasNormalized384DimVectorsFor60ProtocolsAndNegativeAnchors() {
-        assertEquals(60, embeddingsIndex.protocols.size)
+    fun protocolEmbeddingsAsset_hasNormalized384DimVectorsFor62ProtocolsAndNegativeAnchors() {
+        assertEquals(62, embeddingsIndex.protocols.size)
         assertTrue(embeddingsIndex.negativeAnchors.size >= 20)
         assertEquals(SemanticVectorMath.EMBEDDING_DIM, embeddingsIndex.dimension)
 
         val docIds = documents.map { it.id }.toSet()
+        assertTrue(docIds.contains("urgent_bruise_contusion_hematoma"))
+        assertTrue(docIds.contains("urgent_muscle_joint_back_pain"))
         embeddingsIndex.protocols.forEach { entry ->
             assertTrue("Embedding references unknown protocol ${entry.id}", entry.id in docIds)
             assertEquals(384, entry.vector.size)
@@ -86,6 +88,124 @@ class OnnxSemanticEngineTest {
             val norm = sqrt(anchor.vector.sumOf { (it * it).toDouble() })
             assertEquals(1.0, norm, 0.01)
         }
+    }
+
+    @Test
+    fun bluntArmBruise_routesToContusionProtocolNotRenalColic() = runTest {
+        val protocolMap = embeddingsIndex.toProtocolVectors().toMap()
+        val anchorMap = embeddingsIndex.toNegativeAnchorVectors().toMap()
+
+        // Probe real precomputed vector for urgent_bruise_contusion_hematoma + TF-IDF guard against renal colic
+        val qVec = protocolMap.getValue("urgent_bruise_contusion_hematoma")
+        val match = SemanticVectorMath.evaluateQueryVector(
+            queryVector = qVec,
+            protocols = protocolMap.entries.map { it.key to it.value },
+            negativeAnchors = anchorMap.entries.map { it.key to it.value },
+            latencyMs = 4.0
+        )
+        assertFalse(match.isOutOfDomain)
+        assertEquals("urgent_bruise_contusion_hematoma", match.bestProtocolId)
+
+        // End-to-end dispatcher check in TF-IDF mode (on-device fallback) for exact user phrasing
+        val dispatcher = HybridTriageDispatcher(
+            tier1Matcher = Tier1ReflexMatcher(),
+            tier2Classifier = Tier2VectorClassifier(documents),
+            semanticRuntime = object : SemanticSearchRuntime {
+                override fun currentBackendMode(): InferenceBackendMode = InferenceBackendMode.TFIDF_FALLBACK
+                override fun isReady(): Boolean = false
+                override suspend fun search(queryUk: String, topK: Int): SemanticMatchResult? = null
+            },
+            documents = documents,
+            marchStateMachine = fsm,
+            safetyGatekeeper = gatekeeper
+        )
+        val result = dispatcher.dispatch(
+            queryUk = "біль у руці і видимий синяк",
+            currentClinicalState = CasualtyClinicalState(),
+            medicalProfile = null
+        ).toList().single()
+
+        assertEquals("urgent_bruise_contusion_hematoma", result.matchedProtocolId)
+        assertTrue(result.safeTextUk.contains("Забій"))
+        assertFalse(result.safeTextUk.contains("Ниркова коліка"))
+    }
+
+    @Test
+    fun semanticAlternatives_returnsUpTo3CloseMatchesWithinMarginAndDispatcherSwitchesProtocol() = runTest {
+        // Synthetic unit-vector test verifying >= 0.78f and <= 0.06f margin + max 3 alternatives
+        val q = floatArrayOf(1f, 0f, 0f)
+        val protocols = listOf(
+            "urgent_bruise_contusion_hematoma" to SemanticVectorMath.l2Normalize(floatArrayOf(0.90f, 0.4359f, 0f)), // dot = 0.90
+            "urgent_sprain_strain_rice" to SemanticVectorMath.l2Normalize(floatArrayOf(0.87f, 0.4930f, 0f)),        // dot = 0.87 (diff 0.03)
+            "tccc_fracture_immobilization" to SemanticVectorMath.l2Normalize(floatArrayOf(0.85f, 0.5268f, 0f)),     // dot = 0.85 (diff 0.05)
+            "urgent_muscle_joint_back_pain" to SemanticVectorMath.l2Normalize(floatArrayOf(0.845f, 0.5348f, 0f)),   // dot = 0.845 (diff 0.055)
+            "urgent_high_fever" to SemanticVectorMath.l2Normalize(floatArrayOf(0.82f, 0.5724f, 0f)),               // diff 0.08 > 0.06
+            "urgent_earache_otitis" to SemanticVectorMath.l2Normalize(floatArrayOf(0.75f, 0.6614f, 0f))            // < 0.78
+        )
+        val anchors = listOf(
+            "ood_greetings" to floatArrayOf(0f, 0.70f, 0.714f)
+        )
+
+        val evaluated = SemanticVectorMath.evaluateQueryVector(q, protocols, anchors)
+        assertFalse(evaluated.isOutOfDomain)
+        assertEquals("urgent_bruise_contusion_hematoma", evaluated.bestProtocolId)
+        assertEquals(3, evaluated.alternativeProtocolIds.size)
+        assertEquals(
+            listOf("urgent_sprain_strain_rice", "tccc_fracture_immobilization", "urgent_muscle_joint_back_pain"),
+            evaluated.alternativeProtocolIds.map { it.first }
+        )
+
+        // End-to-end dispatcher switcher verification
+        val semanticRuntime = object : SemanticSearchRuntime {
+            override fun currentBackendMode(): InferenceBackendMode = InferenceBackendMode.ONNX_SEMANTIC_NEURAL
+            override fun isReady(): Boolean = true
+            override suspend fun search(queryUk: String, topK: Int): SemanticMatchResult = evaluated
+        }
+        val dispatcher = HybridTriageDispatcher(
+            tier1Matcher = Tier1ReflexMatcher(),
+            tier2Classifier = Tier2VectorClassifier(documents),
+            semanticRuntime = semanticRuntime,
+            documents = documents,
+            marchStateMachine = fsm,
+            safetyGatekeeper = gatekeeper
+        )
+
+        val initial = dispatcher.dispatch(
+            queryUk = "болить рука після удару",
+            currentClinicalState = CasualtyClinicalState(),
+            medicalProfile = null
+        ).toList().single()
+
+        assertEquals("urgent_bruise_contusion_hematoma", initial.matchedProtocolId)
+        assertEquals(3, initial.alternativeProtocols.size)
+        assertEquals("urgent_sprain_strain_rice", initial.alternativeProtocols.first().protocolId)
+
+        // Switch directly to urgent_muscle_joint_back_pain chip
+        val remainingAlts = (listOf(
+            ProtocolAlternativeOption(initial.matchedProtocolId!!, initial.matchedProtocolTitleUk!!, 0.90f)
+        ) + initial.alternativeProtocols).filter { it.protocolId != "urgent_muscle_joint_back_pain" }
+
+        val switched = dispatcher.buildUpdateForProtocolSelection(
+            protocolId = "urgent_muscle_joint_back_pain",
+            currentClinicalState = initial.updatedClinicalState,
+            medicalProfile = null,
+            remainingAlternatives = remainingAlts
+        )
+        assertNotNull(switched)
+        assertEquals("urgent_muscle_joint_back_pain", switched!!.matchedProtocolId)
+        assertEquals("urgent_muscle_joint_back_pain", dispatcher.activeProtocolId())
+        assertTrue(switched.clarifyingWidget is ClarifyingWidgetSpec.ChoiceQuiz)
+        assertEquals(3, switched.alternativeProtocols.size)
+
+        // Answering the switched protocol's clarifying widget routes into its tailored branch
+        val branched = dispatcher.dispatch(
+            queryUk = "Різкий простріл у спині або попереку",
+            currentClinicalState = switched.updatedClinicalState,
+            medicalProfile = null,
+            forceLlmContextFollowUp = true
+        ).toList().single()
+        assertTrue(branched.safeTextUk.contains("підклавши подушку або валик"))
+        assertNull(dispatcher.activeProtocolId())
     }
 
     @Test

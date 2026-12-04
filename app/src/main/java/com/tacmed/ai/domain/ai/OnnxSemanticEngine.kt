@@ -45,6 +45,7 @@ data class SemanticMatchResult(
     val bestNonMedicalScore: Float,
     val isOutOfDomain: Boolean,
     val rankedProtocolScores: List<Pair<String, Float>>,
+    val alternativeProtocolIds: List<Pair<String, Float>> = emptyList(),
     val latencyMs: Double,
     val backendMode: InferenceBackendMode
 )
@@ -104,6 +105,8 @@ object SemanticVectorMath {
     const val EMBEDDING_DIM = 384
     const val DEFAULT_MEDICAL_THRESHOLD: Float = 0.78f
     const val DEFAULT_NEGATIVE_MARGIN: Float = 0.015f
+    const val ALTERNATIVE_SCORE_MARGIN: Float = 0.06f
+    const val MAX_ALTERNATIVES: Int = 3
 
     fun dotProduct(a: FloatArray, b: FloatArray): Float {
         val len = minOf(a.size, b.size)
@@ -167,7 +170,9 @@ object SemanticVectorMath {
         negativeAnchors: List<Pair<String, FloatArray>>,
         medicalThreshold: Float = DEFAULT_MEDICAL_THRESHOLD,
         negativeMargin: Float = DEFAULT_NEGATIVE_MARGIN,
-        topK: Int = 3,
+        alternativeMargin: Float = ALTERNATIVE_SCORE_MARGIN,
+        maxAlternatives: Int = MAX_ALTERNATIVES,
+        topK: Int = 4,
         latencyMs: Double = 0.0
     ): SemanticMatchResult {
         val rankedProtocols = protocols
@@ -192,6 +197,17 @@ object SemanticVectorMath {
             bestMedicalScore < medicalThreshold ||
             resolvedNegScore >= bestMedicalScore - negativeMargin
 
+        val alternativeProtocolIds = if (!isOutOfDomain && bestProtocol != null) {
+            rankedProtocols
+                .drop(1)
+                .filter { (_, score) ->
+                    score >= medicalThreshold && (bestMedicalScore - score) <= alternativeMargin
+                }
+                .take(maxAlternatives)
+        } else {
+            emptyList()
+        }
+
         return SemanticMatchResult(
             bestProtocolId = bestProtocol?.first,
             bestMedicalScore = bestMedicalScore,
@@ -199,6 +215,7 @@ object SemanticVectorMath {
             bestNonMedicalScore = resolvedNegScore,
             isOutOfDomain = isOutOfDomain,
             rankedProtocolScores = rankedProtocols.take(topK.coerceAtLeast(1)),
+            alternativeProtocolIds = alternativeProtocolIds,
             latencyMs = latencyMs,
             backendMode = InferenceBackendMode.ONNX_SEMANTIC_NEURAL
         )

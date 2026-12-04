@@ -21,6 +21,15 @@ enum class DispatchTier(val labelUk: String) {
 }
 
 /**
+ * Close alternative protocol candidate offered for quick in-card switching on ambiguous queries.
+ */
+data class ProtocolAlternativeOption(
+    val protocolId: String,
+    val titleUk: String,
+    val score: Float
+)
+
+/**
  * Reactive emission from [HybridTriageDispatcher] delivered to the Assistant UI.
  * Every medical text emission has unconditionally passed through [MedicationSafetyGatekeeper].
  */
@@ -41,7 +50,8 @@ data class TriageDispatchUpdate(
     val triggeredClinicalEvent: ClinicalTrigger? = null,
     val updatedClinicalState: CasualtyClinicalState,
     val recommendedWidget: RecommendedWidget = RecommendedWidget.NONE,
-    val clarifyingWidget: ClarifyingWidgetSpec? = null
+    val clarifyingWidget: ClarifyingWidgetSpec? = null,
+    val alternativeProtocols: List<ProtocolAlternativeOption> = emptyList()
 )
 
 /**
@@ -52,7 +62,8 @@ data class TriageDispatchUpdate(
  * 2. Tier 1 ([Tier1ReflexMatcher]): Sub-20ms deterministic reflex for critical life-threatening markers.
  * 3. Tier 3 Semantic Neural Engine ([SemanticSearchRuntime] via `multilingual-e5-small` ONNX):
  *    strictly evaluates Out-of-Domain rejection (`bestMedicalScore < 0.78f` or
- *    `bestNonMedicalAnchorScore >= bestMedicalScore - 0.015f`) BEFORE returning any medical advice.
+ *    `bestNonMedicalAnchorScore >= bestMedicalScore - 0.015f`) BEFORE returning any medical advice,
+ *    and attaches up to 3 close alternative candidates (`score >= 0.78f` within `0.06f` of top match).
  * 4. Tier 2 ([Tier2VectorClassifier]): Graceful TF-IDF fallback when `.onnx` weights are not
  *    installed on the device yet (with non-medical rejection below threshold).
  *
@@ -127,7 +138,8 @@ class HybridTriageDispatcher(
                         detectedUnsafeTerms = sanitized.detectedUnsafeTerms,
                         updatedClinicalState = finalState,
                         recommendedWidget = currentActiveDoc.resolvedWidget(),
-                        clarifyingWidget = null
+                        clarifyingWidget = null,
+                        alternativeProtocols = emptyList()
                     )
                 )
                 return@flow
@@ -161,7 +173,8 @@ class HybridTriageDispatcher(
                     triggeredClinicalEvent = tier1Hit.clinicalTrigger,
                     updatedClinicalState = finalState,
                     recommendedWidget = tier1Hit.recommendedWidget,
-                    clarifyingWidget = null
+                    clarifyingWidget = null,
+                    alternativeProtocols = emptyList()
                 )
             )
             return@flow
@@ -175,7 +188,7 @@ class HybridTriageDispatcher(
         }
 
         // === 3. ONNX SEMANTIC NEURAL SEARCH + STRICT OUT-OF-DOMAIN FILTER ===
-        val semanticResult = semanticRuntime.search(evalQuery, topK = 3)
+        val semanticResult = semanticRuntime.search(evalQuery, topK = 4)
         if (semanticResult != null) {
             if (semanticResult.isOutOfDomain) {
                 activeProtocolId = null
@@ -204,6 +217,18 @@ class HybridTriageDispatcher(
                 return@flow
             }
 
+            val alternatives = semanticResult.alternativeProtocolIds
+                .mapNotNull { (altId, score) ->
+                    if (altId == matchedDoc.id) return@mapNotNull null
+                    val altDoc = documentsById[altId] ?: return@mapNotNull null
+                    ProtocolAlternativeOption(
+                        protocolId = altDoc.id,
+                        titleUk = altDoc.titleUk,
+                        score = score
+                    )
+                }
+                .take(SemanticVectorMath.MAX_ALTERNATIVES)
+
             emitProtocolResponse(
                 doc = matchedDoc,
                 tier = DispatchTier.TIER_3_SEMANTIC,
@@ -211,13 +236,14 @@ class HybridTriageDispatcher(
                 latencyMs = semanticResult.latencyMs,
                 confidenceScore = semanticResult.bestMedicalScore.toDouble(),
                 syncedState = syncedState,
-                medicalProfile = medicalProfile
+                medicalProfile = medicalProfile,
+                alternativeProtocols = alternatives
             )
             return@flow
         }
 
         // === 4. GRACEFUL TF-IDF FALLBACK (when model_quantized.onnx is not yet sideloaded) ===
-        val tier2Result = tier2Classifier.classify(evalQuery, topK = 3)
+        val tier2Result = tier2Classifier.classify(evalQuery, topK = 4)
         val bestMatch = tier2Result.bestMatch
         if (bestMatch == null || !tier2Result.isConfidentMatch) {
             activeProtocolId = null
@@ -232,6 +258,22 @@ class HybridTriageDispatcher(
             return@flow
         }
 
+        val tfidfAlternatives = tier2Result.topCandidates
+            .drop(1)
+            .filter { cand ->
+                cand.document.id != bestMatch.document.id &&
+                    cand.similarityScore >= Tier2VectorClassifier.DEFAULT_MATCH_THRESHOLD &&
+                    (bestMatch.similarityScore - cand.similarityScore) <= TFIDF_ALTERNATIVE_MARGIN
+            }
+            .take(SemanticVectorMath.MAX_ALTERNATIVES)
+            .map { cand ->
+                ProtocolAlternativeOption(
+                    protocolId = cand.document.id,
+                    titleUk = cand.document.titleUk,
+                    score = cand.similarityScore.toFloat()
+                )
+            }
+
         emitProtocolResponse(
             doc = bestMatch.document,
             tier = DispatchTier.TIER_2_VECTOR,
@@ -239,7 +281,64 @@ class HybridTriageDispatcher(
             latencyMs = tier2Result.latencyMs,
             confidenceScore = bestMatch.similarityScore,
             syncedState = syncedState,
-            medicalProfile = medicalProfile
+            medicalProfile = medicalProfile,
+            alternativeProtocols = tfidfAlternatives
+        )
+    }
+
+    /**
+     * Switches the active response cleanly to a user-chosen protocol chip, re-applying
+     * [MedicationSafetyGatekeeper], updating active patient profile notes and [activeProtocolId].
+     */
+    fun buildUpdateForProtocolSelection(
+        protocolId: String,
+        currentClinicalState: CasualtyClinicalState,
+        medicalProfile: MedicalProfileEntity?,
+        remainingAlternatives: List<ProtocolAlternativeOption>,
+        selectedScore: Double? = null
+    ): TriageDispatchUpdate? {
+        val doc = documentsById[protocolId] ?: return null
+        val startNs = System.nanoTime()
+        val syncedState = marchStateMachine.reduce(
+            currentClinicalState,
+            MarchEvent.SyncPatientProfile(
+                allergies = medicalProfile?.allergyList().orEmpty(),
+                diagnoses = medicalProfile?.diagnosisList().orEmpty()
+            )
+        )
+        val rawProtocolUk = buildString {
+            append(doc.formatUkrainianProtocol())
+            appendProfileNoteIfApplicable(medicalProfile)
+        }
+        val sanitized = safetyGatekeeper.enforceSafetyOnResponse(rawProtocolUk, syncedState)
+        val finalState = recordBlockedAuditIfNeeded(syncedState, sanitized.detectedUnsafeTerms)
+        val clarifyingWidget = doc.clarificationFlow?.toWidgetSpec(doc.id)
+        activeProtocolId = if (clarifyingWidget != null) doc.id else null
+
+        val resolvedTier = if (semanticRuntime.currentBackendMode() == InferenceBackendMode.ONNX_SEMANTIC_NEURAL) {
+            DispatchTier.TIER_3_SEMANTIC
+        } else {
+            DispatchTier.TIER_2_VECTOR
+        }
+
+        return TriageDispatchUpdate(
+            tier = resolvedTier,
+            backendMode = semanticRuntime.currentBackendMode(),
+            latencyMs = elapsedMsSince(startNs),
+            confidenceScore = selectedScore,
+            matchedProtocolId = doc.id,
+            matchedProtocolTitleUk = doc.titleUk,
+            isTraumaContext = doc.isTraumaProtocol(),
+            isOutOfDomain = false,
+            safeTextUk = sanitized.safeTextUk,
+            isStreamingComplete = true,
+            wasSafetyOverridden = sanitized.wasOverridden,
+            safetyOverrideBannerUk = sanitized.overrideBannerUk,
+            detectedUnsafeTerms = sanitized.detectedUnsafeTerms,
+            updatedClinicalState = finalState,
+            recommendedWidget = doc.resolvedWidget(),
+            clarifyingWidget = clarifyingWidget,
+            alternativeProtocols = remainingAlternatives
         )
     }
 
@@ -250,7 +349,8 @@ class HybridTriageDispatcher(
         latencyMs: Double,
         confidenceScore: Double,
         syncedState: CasualtyClinicalState,
-        medicalProfile: MedicalProfileEntity?
+        medicalProfile: MedicalProfileEntity?,
+        alternativeProtocols: List<ProtocolAlternativeOption>
     ) {
         val rawProtocolUk = buildString {
             append(doc.formatUkrainianProtocol())
@@ -278,7 +378,8 @@ class HybridTriageDispatcher(
                 detectedUnsafeTerms = sanitized.detectedUnsafeTerms,
                 updatedClinicalState = finalState,
                 recommendedWidget = doc.resolvedWidget(),
-                clarifyingWidget = clarifyingWidget
+                clarifyingWidget = clarifyingWidget,
+                alternativeProtocols = alternativeProtocols
             )
         )
     }
@@ -304,7 +405,8 @@ class HybridTriageDispatcher(
         detectedUnsafeTerms = emptyList(),
         updatedClinicalState = syncedState,
         recommendedWidget = RecommendedWidget.NONE,
-        clarifyingWidget = null
+        clarifyingWidget = null,
+        alternativeProtocols = emptyList()
     )
 
     private fun StringBuilder.appendProfileNoteIfApplicable(medicalProfile: MedicalProfileEntity?) {
@@ -336,6 +438,7 @@ class HybridTriageDispatcher(
         (System.nanoTime() - startNs) / 1_000_000.0
 
     companion object {
+        private const val TFIDF_ALTERNATIVE_MARGIN = 0.10
         const val OUT_OF_DOMAIN_MESSAGE_UK =
             "Я — медичний асистент Dr. AI і можу допомогти лише з питаннями першої допомоги, травм та симптомів. Опишіть, будь ласка, що саме турбує потерпілого."
     }

@@ -21,12 +21,27 @@ class Tier2VectorClassifierTest {
     }
 
     @Test
-    fun ragKnowledgeBase_loadsAtLeast60UkrainianProtocols() {
-        assertEquals(60, documents.size)
-        assertEquals(60, classifier.indexedProtocolCount())
+    fun ragKnowledgeBase_loadsAtLeast62UkrainianProtocols() {
+        assertEquals(62, documents.size)
+        assertEquals(62, classifier.indexedProtocolCount())
         assertTrue(documents.all { it.titleUk.isNotBlank() && it.stepsUk.isNotEmpty() })
         val withFlows = documents.count { it.clarificationFlow != null }
-        assertTrue("Expected interactive clarification flows in RAG KB", withFlows >= 20)
+        assertTrue("Expected interactive clarification flows in RAG KB", withFlows >= 25)
+    }
+
+    @Test
+    fun limbBruiseQuery_classifiesToContusionNotRenalColic() {
+        val result = classifier.classify("біль у руці і видимий синяк")
+        assertTrue("Expected confident Tier 2 match, score=${result.bestMatch?.similarityScore}", result.isConfidentMatch)
+        assertEquals("urgent_bruise_contusion_hematoma", result.bestMatch?.document?.id)
+        assertFalse(result.bestMatch!!.document.isTraumaProtocol())
+    }
+
+    @Test
+    fun muscleBackPainQuery_classifiesToMuscleJointBackProtocol() {
+        val result = classifier.classify("потягнув спину, тягне м'язи попереку після тренування")
+        assertTrue("Expected confident Tier 2 match, score=${result.bestMatch?.similarityScore}", result.isConfidentMatch)
+        assertEquals("urgent_muscle_joint_back_pain", result.bestMatch?.document?.id)
     }
 
     @Test

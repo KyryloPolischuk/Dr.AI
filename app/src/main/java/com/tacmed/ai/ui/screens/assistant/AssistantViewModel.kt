@@ -12,6 +12,7 @@ import com.tacmed.ai.domain.ai.ConversationTurn
 import com.tacmed.ai.domain.ai.DispatchTier
 import com.tacmed.ai.domain.ai.HybridTriageDispatcher
 import com.tacmed.ai.domain.ai.InferenceBackendMode
+import com.tacmed.ai.domain.ai.ProtocolAlternativeOption
 import com.tacmed.ai.domain.safety.CasualtyClinicalState
 import com.tacmed.ai.domain.safety.ClinicalTrigger
 import com.tacmed.ai.domain.safety.GatekeeperProtocolVerdict
@@ -48,7 +49,9 @@ data class TriageChatMessage(
     val backendMode: InferenceBackendMode? = null,
     val latencyMs: Double? = null,
     val confidenceScore: Double? = null,
+    val protocolId: String? = null,
     val protocolTitleUk: String? = null,
+    val alternativeProtocols: List<ProtocolAlternativeOption> = emptyList(),
     val isStreaming: Boolean = false,
     val wasSafetyOverridden: Boolean = false,
     val showTourniquetWidget: Boolean = false,
@@ -280,7 +283,9 @@ class AssistantViewModel(
                                 backendMode = update.backendMode,
                                 latencyMs = update.latencyMs,
                                 confidenceScore = update.confidenceScore,
+                                protocolId = update.matchedProtocolId,
                                 protocolTitleUk = update.matchedProtocolTitleUk,
+                                alternativeProtocols = if (!isOod && update.isStreamingComplete) update.alternativeProtocols else emptyList(),
                                 isStreaming = !update.isStreamingComplete,
                                 wasSafetyOverridden = update.wasSafetyOverridden,
                                 showTourniquetWidget = showTourniquet,
@@ -344,6 +349,87 @@ class AssistantViewModel(
             rawQueryUk = cleanSelection,
             forceLlmContextFollowUp = true
         )
+    }
+
+    /**
+     * Switches a Dr. AI response card in-place to an alternative matching protocol chip,
+     * refreshing steps, medication safety checks, active clarifying widget, and conversation context.
+     */
+    fun switchMessageProtocol(messageId: Long, targetProtocolId: String) {
+        val currentState = _uiState.value
+        val targetMsg = currentState.messages.firstOrNull { it.id == messageId && !it.isUser } ?: return
+        if (targetMsg.protocolId == targetProtocolId) return
+
+        val allOptions = buildList {
+            val currentId = targetMsg.protocolId
+            val currentTitle = targetMsg.protocolTitleUk
+            if (!currentId.isNullOrBlank() && !currentTitle.isNullOrBlank()) {
+                add(
+                    ProtocolAlternativeOption(
+                        protocolId = currentId,
+                        titleUk = currentTitle,
+                        score = (targetMsg.confidenceScore ?: 1.0).toFloat()
+                    )
+                )
+            }
+            addAll(targetMsg.alternativeProtocols)
+        }.distinctBy { it.protocolId }
+
+        val targetScore = allOptions.firstOrNull { it.protocolId == targetProtocolId }?.score?.toDouble()
+        val remainingAlternatives = allOptions.filter { it.protocolId != targetProtocolId }
+
+        val update = dispatcher.buildUpdateForProtocolSelection(
+            protocolId = targetProtocolId,
+            currentClinicalState = currentState.clinicalState,
+            medicalProfile = effectiveProfileFor(currentState),
+            remainingAlternatives = remainingAlternatives,
+            selectedScore = targetScore
+        ) ?: return
+
+        _uiState.update { state ->
+            val newClinical = update.updatedClinicalState
+            val explicitMedicationRequest = isExplicitMedicationQuery(targetMsg.sourceQueryUk)
+            val showTourniquet = update.recommendedWidget == RecommendedWidget.TOURNIQUET_TIMER
+            val showCpr = update.recommendedWidget == RecommendedWidget.CPR_METRONOME
+            val showMarch = update.isTraumaContext && update.matchedProtocolId in TRAUMA_MARCH_PROTOCOL_IDS
+            val showMedSafety = explicitMedicationRequest ||
+                update.wasSafetyOverridden ||
+                newClinical.currentStage == MarchStage.PAIN_AND_MEDICATION
+            val showPainSlider = (update.recommendedWidget == RecommendedWidget.PAIN_SLIDER && update.isTraumaContext) ||
+                newClinical.currentStage == MarchStage.PAIN_AND_MEDICATION
+
+            state.copy(
+                messages = state.messages.map { msg ->
+                    if (msg.id == messageId) {
+                        msg.copy(
+                            textUk = update.safeTextUk,
+                            tier = update.tier,
+                            backendMode = update.backendMode,
+                            latencyMs = update.latencyMs,
+                            confidenceScore = update.confidenceScore,
+                            protocolId = update.matchedProtocolId,
+                            protocolTitleUk = update.matchedProtocolTitleUk,
+                            alternativeProtocols = update.alternativeProtocols,
+                            wasSafetyOverridden = update.wasSafetyOverridden,
+                            showTourniquetWidget = showTourniquet,
+                            showCprWidget = showCpr,
+                            showMarchAssessment = showMarch,
+                            showMedicationSafety = showMedSafety,
+                            showPainSlider = showPainSlider,
+                            clarifyingWidget = update.clarifyingWidget,
+                            clarifyingAnswerSummaryUk = null,
+                            isCasualtyCardSaved = false
+                        )
+                    } else {
+                        msg
+                    }
+                },
+                clinicalState = newClinical,
+                stagePrompt = marchStateMachine.describeCurrentStage(newClinical),
+                gatekeeperVerdict = safetyGatekeeper.evaluateProtocol(newClinical),
+                conciseSafetyGuidanceUk = safetyGatekeeper.buildConciseGuidanceUk(newClinical)
+            )
+        }
     }
 
     fun onMarchEvent(event: MarchEvent) {

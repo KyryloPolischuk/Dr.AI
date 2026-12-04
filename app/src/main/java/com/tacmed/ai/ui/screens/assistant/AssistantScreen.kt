@@ -11,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,9 +26,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -66,6 +69,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -218,6 +222,7 @@ fun AssistantScreen(
                 onSliderClarified = { msgId, _, _, label ->
                     viewModel.submitClarification(msgId, label, isSliderValue = true)
                 },
+                onSwitchProtocol = viewModel::switchMessageProtocol,
                 onSaveCard = handleSaveCardClick,
                 onResetChat = viewModel::resetConversation
             )
@@ -377,6 +382,7 @@ private fun AssistantConversationView(
     onRecordCprCycles: (Int) -> Unit,
     onChoiceClarified: (messageId: Long, contextId: String, selectionUk: String) -> Unit,
     onSliderClarified: (messageId: Long, contextId: String, value: Float, formattedLabel: String) -> Unit,
+    onSwitchProtocol: (messageId: Long, protocolId: String) -> Unit,
     onSaveCard: (Long) -> Unit,
     onResetChat: () -> Unit
 ) {
@@ -447,6 +453,9 @@ private fun AssistantConversationView(
                         onSliderClarified = { ctxId, value, label ->
                             onSliderClarified(message.id, ctxId, value, label)
                         },
+                        onSwitchProtocol = { targetProtocolId ->
+                            onSwitchProtocol(message.id, targetProtocolId)
+                        },
                         onSaveCard = { onSaveCard(message.id) }
                     )
                 }
@@ -504,6 +513,7 @@ private fun AssistantResponseCard(
     onRecordCprCycles: (Int) -> Unit,
     onChoiceClarified: (contextId: String, selectionUk: String) -> Unit,
     onSliderClarified: (contextId: String, value: Float, formattedLabelUk: String) -> Unit,
+    onSwitchProtocol: (protocolId: String) -> Unit,
     onSaveCard: () -> Unit
 ) {
     val tactical = LocalTacticalColors.current
@@ -527,6 +537,16 @@ private fun AssistantResponseCard(
                 contentColor = tactical.dangerCrimson
             )
             Spacer(modifier = Modifier.height(10.dp))
+        }
+
+        if (!message.isStreaming && message.alternativeProtocols.isNotEmpty() && !message.protocolTitleUk.isNullOrBlank()) {
+            AlternativeProtocolSwitcherRow(
+                activeProtocolId = message.protocolId,
+                activeProtocolTitleUk = message.protocolTitleUk,
+                alternatives = message.alternativeProtocols,
+                onSelectProtocol = onSwitchProtocol
+            )
+            Spacer(modifier = Modifier.height(12.dp))
         }
 
         Text(
@@ -589,6 +609,75 @@ private fun AssistantResponseCard(
                 isSaved = message.isCasualtyCardSaved,
                 onSaveClick = onSaveCard
             )
+        }
+    }
+}
+
+@Composable
+private fun AlternativeProtocolSwitcherRow(
+    activeProtocolId: String?,
+    activeProtocolTitleUk: String,
+    alternatives: List<com.tacmed.ai.domain.ai.ProtocolAlternativeOption>,
+    onSelectProtocol: (String) -> Unit
+) {
+    val tactical = LocalTacticalColors.current
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = "Інші схожі стани:",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Active protocol chip
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = tactical.criticalAccent.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, tactical.criticalAccent.copy(alpha = 0.7f))
+            ) {
+                Text(
+                    text = activeProtocolTitleUk,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = tactical.criticalAccent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .widthIn(max = 220.dp)
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                )
+            }
+
+            // Selectable alternative protocol chips
+            alternatives.forEach { alt ->
+                Surface(
+                    onClick = {
+                        if (alt.protocolId != activeProtocolId) {
+                            onSelectProtocol(alt.protocolId)
+                        }
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    color = tactical.nestedCardSurface,
+                    border = BorderStroke(1.dp, tactical.cardBorder)
+                ) {
+                    Text(
+                        text = alt.titleUk,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Normal,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .widthIn(max = 220.dp)
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
+            }
         }
     }
 }

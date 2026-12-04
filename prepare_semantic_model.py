@@ -67,17 +67,25 @@ def download_assets() -> None:
     LOCAL_ONNX_PATH.parent.mkdir(parents=True, exist_ok=True)
     ASSETS_TOKENIZER_PATH.parent.mkdir(parents=True, exist_ok=True)
 
-    print(f"[1/4] Downloading onnx/model_quantized.onnx from {REPO_ID}...")
-    downloaded_onnx = hf_hub_download(repo_id=REPO_ID, filename="onnx/model_quantized.onnx")
-    shutil.copyfile(downloaded_onnx, LOCAL_ONNX_PATH)
-    size_mb = LOCAL_ONNX_PATH.stat().st_size / (1024 * 1024)
-    print(f"      Saved to {LOCAL_ONNX_PATH} ({size_mb:.1f} MB)")
+    if LOCAL_ONNX_PATH.exists() and LOCAL_ONNX_PATH.stat().st_size > 1_000_000:
+        size_mb = LOCAL_ONNX_PATH.stat().st_size / (1024 * 1024)
+        print(f"[1/4] Using existing {LOCAL_ONNX_PATH} ({size_mb:.1f} MB)")
+    else:
+        print(f"[1/4] Downloading onnx/model_quantized.onnx from {REPO_ID}...")
+        downloaded_onnx = hf_hub_download(repo_id=REPO_ID, filename="onnx/model_quantized.onnx")
+        shutil.copyfile(downloaded_onnx, LOCAL_ONNX_PATH)
+        size_mb = LOCAL_ONNX_PATH.stat().st_size / (1024 * 1024)
+        print(f"      Saved to {LOCAL_ONNX_PATH} ({size_mb:.1f} MB)")
 
-    print(f"[2/4] Downloading tokenizer.json from {REPO_ID}...")
-    downloaded_tok = hf_hub_download(repo_id=REPO_ID, filename="tokenizer.json")
-    shutil.copyfile(downloaded_tok, ASSETS_TOKENIZER_PATH)
-    tok_mb = ASSETS_TOKENIZER_PATH.stat().st_size / (1024 * 1024)
-    print(f"      Saved to {ASSETS_TOKENIZER_PATH} ({tok_mb:.2f} MB)")
+    if ASSETS_TOKENIZER_PATH.exists() and ASSETS_TOKENIZER_PATH.stat().st_size > 100_000:
+        tok_mb = ASSETS_TOKENIZER_PATH.stat().st_size / (1024 * 1024)
+        print(f"[2/4] Using existing {ASSETS_TOKENIZER_PATH} ({tok_mb:.2f} MB)")
+    else:
+        print(f"[2/4] Downloading tokenizer.json from {REPO_ID}...")
+        downloaded_tok = hf_hub_download(repo_id=REPO_ID, filename="tokenizer.json")
+        shutil.copyfile(downloaded_tok, ASSETS_TOKENIZER_PATH)
+        tok_mb = ASSETS_TOKENIZER_PATH.stat().st_size / (1024 * 1024)
+        print(f"      Saved to {ASSETS_TOKENIZER_PATH} ({tok_mb:.2f} MB)")
 
 
 def encode_text(
@@ -187,6 +195,10 @@ def main() -> None:
     proto_mat = np.stack(protocol_matrix)
     anchor_mat = np.stack(anchor_matrix)
     test_queries = [
+        ("MEDICAL", "біль у руці і видимий синяк"),
+        ("MEDICAL", "вдарився рукою, є синець і набряк"),
+        ("MEDICAL", "потягнув спину і болить поперек"),
+        ("MEDICAL", "здерта шкіра і подряпина"),
         ("MEDICAL", "у мене сильна блювота і нудить"),
         ("MEDICAL", "висока температура 39 градусів і знобить"),
         ("MEDICAL", "тисне в грудях і віддає в ліву руку"),

@@ -21,8 +21,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.BookmarkAdded
@@ -60,6 +62,7 @@ private data class OnboardingSlide(
     val titleUk: String,
     val descriptionUk: String,
     val highlightsUk: List<String>,
+    val exampleQueriesUk: List<String> = emptyList(),
     val icon: ImageVector? = null,
     val useBrandCross: Boolean = false
 )
@@ -81,8 +84,13 @@ fun OnboardingScreen(
         listOf(
             OnboardingSlide(
                 titleUk = "Миттєвий офлайн-асистент тактичної медицини",
-                descriptionUk = "Dr. AI працює 100% без інтернету та зв'язку. Опишіть симптоми або оберіть швидкий тригер — система миттєво активує протоколи TCCC і покроковий алгоритм M.A.R.C.H.",
+                descriptionUk = "Dr. AI працює 100% без інтернету та зв'язку. Описуйте частину тіла й головний симптом — нейронний пошук миттєво підбере точний протокол або алгоритм M.A.R.C.H.",
                 highlightsUk = listOf("100% офлайн", "Протокол M.A.R.C.H.", "Відгук < 20 мс"),
+                exampleQueriesUk = listOf(
+                    "«Вдарився рукою, є синець і набряк»",
+                    "«Температура 39 і сильний сухий кашель»",
+                    "«У потерпілого судоми та піна з рота»"
+                ),
                 useBrandCross = true
             ),
             OnboardingSlide(
@@ -168,7 +176,9 @@ fun OnboardingScreen(
                     contentPadding = PaddingValues(24.dp)
                 ) {
                     Column(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         // Hero Emblem / Icon Medallion
@@ -219,7 +229,40 @@ fun OnboardingScreen(
                             textAlign = TextAlign.Center
                         )
 
-                        Spacer(modifier = Modifier.height(22.dp))
+                        Spacer(modifier = Modifier.height(18.dp))
+
+                        if (slide.exampleQueriesUk.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = tactical.nestedCardSurface,
+                                border = BorderStroke(1.dp, tactical.cardBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "Приклади запитів (частина тіла + симптом):",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = tactical.khakiAccent
+                                    )
+                                    slide.exampleQueriesUk.forEach { exampleUk ->
+                                        Text(
+                                            text = "• $exampleUk",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(16.dp))
+                        } else {
+                            Spacer(modifier = Modifier.height(4.dp))
+                        }
 
                         FlowRow(
                             modifier = Modifier.fillMaxWidth(),
